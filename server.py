@@ -23,7 +23,8 @@ API (tutte richiedono il login, tranne /api/state e /api/login)
   GET    /api/file?path=rel[&raw=1]      contenuto di un file: JSON {text|image|binary} oppure, con raw, i byte (immagini)
   GET    /api/convs                      elenco conversazioni
   POST   /api/convs                      {folder, model, mode, effort} nuova conversazione
-  GET    /api/convs/<id>                 conversazione + messaggi + stato
+  GET    /api/convs/<id>[?limit=30]      conversazione + ultimi messaggi (senza i dettagli degli strumenti) + stato
+  GET    /api/tool?msg=<id>&id=<tool>    dettagli di uno strumento (comando, contenuto, risultato) quando lo si apre
   PATCH  /api/convs/<id>                 {title?, model?, mode?, effort?, dirs?:[cartelle in più sotto --root]}
   DELETE /api/convs/<id>                 elimina la conversazione (i file restano)
   POST   /api/convs/<id>/send            {text, files:[{name, data(base64)}]}
@@ -36,7 +37,7 @@ API (tutte richiedono il login, tranne /api/state e /api/login)
   GET    /api/convs/<id>/events          flusso (text/event-stream) della risposta in corso
   GET    /api/teams                      elenco dei team
   POST   /api/teams                      {title, folder, collab?, members:[{role, folder, mode, model}]} nuovo team
-  GET    /api/teams/<id>                 team, membri (stato e coda) e cronologia unica dei messaggi
+  GET    /api/teams/<id>[?limit=80&sig=] team, membri (stato e coda) e cronologia; con sig uguale niente cronologia (same)
   PATCH  /api/teams/<id>                 {title?, maxHops?, collab?}  (collab = «Team collaborativo»: regolamento + budget)
   DELETE /api/teams/<id>                 elimina il team e le chat dei membri (i file restano)
   POST   /api/teams/<id>/send            {to, text, files?:[{name, data}]} messaggio dell'utente a un membro (azzera il contatore)
@@ -55,7 +56,7 @@ from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-APP_VERSION = "3.16"   # aumentalo a ogni modifica pubblicata (si vede in Impostazioni)
+APP_VERSION = "3.17"   # aumentalo a ogni modifica pubblicata (si vede in Impostazioni)
 BASE = os.path.dirname(os.path.abspath(__file__))
 APP_DIR = os.path.join(BASE, "app")
 DB_PATH = os.path.join(BASE, "cantiere.db")
@@ -627,7 +628,18 @@ def team_phase(t, members):
     return None
 
 
-def team_out(t, full=False):
+def slim_blocks(blocks):
+    """Nella lista dei messaggi i dettagli degli strumenti (comando completo, file scritti, risultati) non vanno:
+    erano l'80% dei dati. Il telefono li chiede con /api/tool solo quando si apre lo strumento."""
+    for b in blocks:
+        if b.get("type") == "tool" and (b.get("detail") or b.get("result")):
+            b.pop("detail", None)
+            b.pop("result", None)
+            b["more"] = True
+    return blocks
+
+
+def team_out(t, full=False, limit=80, sig=None):
     t = dict(t)
     ms = team_members(t["id"])
     queued = {r["conv_id"]: r["n"] for r in q("SELECT conv_id, COUNT(*) AS n FROM inbox GROUP BY conv_id")}
@@ -636,10 +648,18 @@ def team_out(t, full=False):
     if full:
         ids = [m["id"] for m in ms]
         role = {m["id"]: m["role"] for m in ms}
-        rows = q(f"SELECT * FROM msgs WHERE conv_id IN ({','.join('?' * len(ids))}) ORDER BY created, id",
-                 ids) if ids else []
+        ph = ",".join("?" * len(ids))
+        st = q(f"SELECT COUNT(*) AS n, MAX(id) AS mx FROM msgs WHERE conv_id IN ({ph})", ids, one=True) if ids else {"n": 0, "mx": 0}
+        t["sig"] = f"{st['n']}-{st['mx']}-{len(ids)}-{limit}"
+        if t.get("collab"):
+            t["phase"] = team_phase(t, ms)
+        if sig and sig == t["sig"]:   # niente di nuovo: il telefono tiene la cronologia che ha già (molti KB in meno ogni 2,5 s)
+            t["same"] = True
+            return t
+        rows = q(f"SELECT * FROM msgs WHERE conv_id IN ({ph}) ORDER BY created DESC, id DESC LIMIT ?", ids + [limit])[::-1] if ids else []
+        t["more"] = st["n"] > len(rows)
         tl = []
-        for r in rows[-400:]:
+        for r in rows:
             blocks, meta = json.loads(r["blocks"]), json.loads(r["meta"])
             text = "\n\n".join(b["text"] for b in blocks if b.get("type") == "text" and b.get("text", "").strip())
             item = {"conv": r["conv_id"], "role": role[r["conv_id"]], "created": r["created"], "text": text}
@@ -654,8 +674,6 @@ def team_out(t, full=False):
                     continue
             tl.append(item)
         t["timeline"] = tl
-        if t.get("collab"):
-            t["phase"] = team_phase(t, ms)
     return t
 
 
@@ -1168,12 +1186,24 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/convs":
             rows = q("SELECT * FROM convs WHERE team_id = '' ORDER BY updated DESC")
             return self.send_json(200, {"convs": [conv_out(c) for c in rows]})
+        if path == "/api/tool":
+            qs = parse_qs(u.query)
+            row = q("SELECT blocks FROM msgs WHERE id = ?", (int((qs.get("msg") or ["0"])[0] or 0),), one=True)
+            tid = (qs.get("id") or [""])[0]
+            b = next((x for x in json.loads(row["blocks"]) if x.get("type") == "tool" and x.get("id") == tid), None) if row else None
+            if not b:
+                return self.send_json(404, {"error": "Dettagli non trovati"})
+            return self.send_json(200, {"detail": b.get("detail") or "", "result": b.get("result") or ""})
         if path == "/api/teams":
             return self.send_json(200, {"teams": [team_out(t) for t in q("SELECT * FROM teams ORDER BY updated DESC")]})
         m = re.match(r"^/api/teams/([a-f0-9]{12})$", path)
         if m:
             t = q("SELECT * FROM teams WHERE id = ?", (m.group(1),), one=True)
-            return self.send_json(200, {"team": team_out(t, full=True)}) if t else self.send_json(404, {"error": "Team non trovato"})
+            if not t:
+                return self.send_json(404, {"error": "Team non trovato"})
+            qs = parse_qs(u.query)
+            limit = max(10, min(2000, int((qs.get("limit") or ["80"])[0] or 80)))
+            return self.send_json(200, {"team": team_out(t, full=True, limit=limit, sig=(qs.get("sig") or [""])[0])})
         m = re.match(r"^/api/convs/([^/]+)(/events)?$", path)
         if m:
             c = self.conv_or_404(m.group(1))
@@ -1182,11 +1212,14 @@ class Handler(BaseHTTPRequestHandler):
             if m.group(2):
                 return self.stream(c["id"], int(self.headers.get("Last-Event-ID") or
                                                 (parse_qs(u.query).get("after") or ["0"])[0] or 0))
-            msgs = q("SELECT id, role, blocks, meta, created FROM msgs WHERE conv_id = ? ORDER BY id", (c["id"],))
+            qs = parse_qs(u.query)
+            limit = max(1, min(2000, int((qs.get("limit") or ["30"])[0] or 30)))
+            total = q("SELECT COUNT(*) AS n FROM msgs WHERE conv_id = ?", (c["id"],), one=True)["n"]
+            msgs = q("SELECT id, role, blocks, meta, created FROM msgs WHERE conv_id = ? ORDER BY id DESC LIMIT ?", (c["id"], limit))[::-1]
             for x in msgs:
-                x["blocks"] = json.loads(x["blocks"])
+                x["blocks"] = slim_blocks(json.loads(x["blocks"]))
                 x["meta"] = json.loads(x["meta"])
-            return self.send_json(200, {"conv": conv_out(c), "msgs": msgs})
+            return self.send_json(200, {"conv": conv_out(c), "msgs": msgs, "total": total, "more": total > len(msgs)})
         return self.send_json(404, {"error": "Non trovato"})
 
     def stream(self, cid, after):

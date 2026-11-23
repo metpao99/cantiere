@@ -80,3 +80,7 @@ indicatore a puntini e cursore durante la scrittura, evidenziatore del codice `h
   dell'utente fanno cadere una busta. Chi è in pausa ogni tanto va al caffè o alla finestra (`officeLife`).
 - v3.13: la v3.12 chiamava `route` anche la funzione dei percorsi e sovrascriveva la navigazione (chat non si aprivano).
   Attenzione ai nomi di funzione già usati in app.js: non ci sono moduli, tutto è globale.
+- Velocità (v3.17): le chat arrivano a pezzi (`/api/convs/<id>?limit=30`, "Mostra messaggi precedenti") e senza i
+  dettagli degli strumenti (`slim_blocks`; si caricano aprendo lo strumento con `/api/tool`). Il team manda una firma
+  (`sig` = numero e ultimo id dei messaggi): se il telefono ce l'ha già, risposta senza cronologia (`same`).
+  Cronologia del team: ultimi 80 elementi. Misure su Gioco politico: chat 3,5 MB → 142 KB, controllo team 710 → 0,8 KB.

@@ -200,19 +200,33 @@ const TOOL_NAMES = { Bash: "Comando", Read: "Legge", Write: "Scrive", Edit: "Mod
   TodoWrite: "Piano", NotebookEdit: "Notebook" };
 
 /* ---------- disegno dei messaggi ---------- */
-function toolEl(b) {
+function toolEl(b, mid) {
   const d = el("details", "tool " + (b.status || "run"));
   d.dataset.id = b.id;
   const st = b.status === "ok" ? ICON.ok : (b.status === "err" || b.status === "stop") ? ICON.err : '<span class="spin"></span>';
   d.innerHTML = `<summary><span class="st">${st}</span><span class="nm">${esc(TOOL_NAMES[b.name] || b.name)}</span><span class="sm">${esc(b.summary)}</span></summary>`
     + (b.detail ? `<pre>${esc(b.detail)}</pre>` : "") + (b.result ? `<pre>${esc(b.result)}</pre>` : "");
+  if (b.more && mid) {   // i dettagli arrivano solo quando si apre lo strumento (le chat lunghe restano leggere)
+    d.addEventListener("toggle", async () => {
+      if (!d.open || d.dataset.loaded) return;
+      d.dataset.loaded = "1";
+      const wait = el("pre", "", "Carico…"); d.append(wait);
+      try {
+        const r = await api(`/api/tool?msg=${mid}&id=${encodeURIComponent(b.id)}`);
+        wait.remove();
+        if (r.detail) d.append(el("pre", "", esc(r.detail)));
+        if (r.result) d.append(el("pre", "", esc(r.result)));
+        if (!r.detail && !r.result) d.append(el("pre", "", "Nessun dettaglio."));
+      } catch (e) { wait.textContent = e.message; d.dataset.loaded = ""; }
+    });
+  }
   return d;
 }
-function botBlocks(box, blocks) {
+function botBlocks(box, blocks, mid) {
   box.innerHTML = "";
   for (const b of blocks) {
     if (b.type === "text" && b.text.trim()) { const t = el("div", "md"); t.innerHTML = md(b.text); box.append(t); }
-    else if (b.type === "tool") box.append(toolEl(b));
+    else if (b.type === "tool") box.append(toolEl(b, mid));
   }
 }
 function metaEl(meta) {
@@ -234,7 +248,7 @@ function msgEl(m) {
     if (f) { const fs = el("div", "files"); f.files.forEach(n => fs.append(el("span", "filechip", esc(n.replace(/^allegati\/\d{8}-\d{6}-/, ""))))); d.append(fs); }
     return d;
   }
-  const d = el("div", "msg bot"); const box = el("div"); botBlocks(box, m.blocks); d.append(box, metaEl(m.meta || {}));
+  const d = el("div", "msg bot"); const box = el("div"); botBlocks(box, m.blocks, m.id); d.append(box, metaEl(m.meta || {}));
   return d;
 }
 /* "incollato in fondo": lo decide solo chi scorre col dito. Se sei in fondo ci resti qualunque cosa cambi
@@ -269,9 +283,16 @@ function renderMsgs() {
     $("#emptyNew").onclick = openNew; return;
   }
   if (!S.msgs.length && !S.live) box.append(el("div", "empty", `<p>Claude lavora in <code>${esc(S.cur.folder || "~")}</code>. Chiedigli cosa vuoi costruire.</p>`));
-  S.msgs.forEach((m, i) => box.append(animNew(msgEl(m), "c" + S.cur.id, m.role + i)));
-  if (S.live) { S.live.node = animNew(el("div", "msg bot"), "c" + S.cur.id, "assistant" + S.msgs.length); box.append(S.live.node); drawLive(); }
+  if (S.msgsMore) {   // le chat lunghe si caricano a pezzi: il telefono resta veloce
+    const b = el("button", "btn ghost older", "Mostra messaggi precedenti"); b.type = "button";
+    b.onclick = () => loadOlder(() => { S.convLimit += 30; return loadConv(S.cur.id, true); });
+    box.append(b);
+  }
+  const off = (S.msgsTotal || S.msgs.length) - S.msgs.length;
+  S.msgs.forEach((m, i) => box.append(animNew(msgEl(m), "c" + S.cur.id, m.role + (off + i))));
+  if (S.live) { S.live.node = animNew(el("div", "msg bot"), "c" + S.cur.id, "assistant" + (off + S.msgs.length)); box.append(S.live.node); drawLive(); }
   SEEN.fresh = false;
+  if (S.keepTop) return;   // caricando i messaggi precedenti resto dove ero
   toBottom();
 }
 let raf = 0;
@@ -350,9 +371,10 @@ function renderList() {
 async function loadConvs() { S.convs = (await api("/api/convs")).convs; renderList(); loadTeams().catch(() => {}); loadUsage(); }
 async function loadConv(id, keepScroll) {
   try {
-    const d = await api(`/api/convs/${id}`);
+    if (!S.cur || S.cur.id !== id) S.convLimit = 30;   // altra chat: si riparte dagli ultimi 30 messaggi
+    const d = await api(`/api/convs/${id}?limit=${S.convLimit}`);
     if (location.hash.slice(1) !== id) return;
-    S.cur = d.conv; S.msgs = d.msgs; S.team = null; stopPoll(); composerFor("chat");
+    S.cur = d.conv; S.msgs = d.msgs; S.msgsTotal = d.total; S.msgsMore = d.more; S.team = null; stopPoll(); composerFor("chat");
     $("#backTeam").hidden = !d.conv.team_id; $("#backTeam").dataset.team = d.conv.team_id || "";
     $("#convTitle").textContent = d.conv.title; $("#convFolder").textContent = (d.conv.team_id ? "membro del team · " : "") + "~/" + d.conv.folder;
     $("#moreBtn").hidden = false; $("#filesBtn").hidden = false; $("#docsBtn").hidden = false; $("#composer").hidden = false;
@@ -361,6 +383,13 @@ async function loadConv(id, keepScroll) {
     else { closeStream(); S.live = null; setBusy(false); }
     renderMsgs(); renderList();
   } catch (e) { toast(e.message); go(""); }
+}
+/* carica la parte precedente (chat o team) mantenendo la posizione di lettura */
+async function loadOlder(fn) {
+  const s = $("#scroller"), h0 = s.scrollHeight, t0 = s.scrollTop;
+  S.keepTop = true;
+  try { await fn(); } finally { S.keepTop = false; }
+  s.scrollTop = s.scrollHeight - h0 + t0;
 }
 /* navigazione senza cronologia: così iOS non offre il "torna indietro" col dito, che si sovrapponeva al menu */
 function go(h) {
@@ -394,7 +423,7 @@ async function send(e) {
   $("#sendBtn").disabled = true;
   try {
     await api(`/api/convs/${S.cur.id}/send`, { method: "POST", body: { text, files } });
-    S.msgs.push({ role: "user", blocks: [{ type: "text", text }].concat(files.length ? [{ type: "files", files: files.map(f => f.name) }] : []) });
+    S.msgs.push({ role: "user", blocks: [{ type: "text", text }].concat(files.length ? [{ type: "files", files: files.map(f => f.name) }] : []) }); S.msgsTotal = (S.msgsTotal || 0) + 1;
     $("#input").value = ""; autosize(); S.files = []; renderPending();
     if (S.cur.title === "Nuova conversazione" && text) $("#convTitle").textContent = S.cur.title = text.replace(/\s+/g, " ").slice(0, 60);
     openStream(S.cur.id); renderMsgs(); loadConvs();
@@ -655,17 +684,21 @@ function renderTeamList() {
 function stopPoll() { clearTimeout(S.poll); S.poll = 0; }
 async function loadTeam(id, quiet) {
   stopPoll();
-  let d; try { d = await api(`/api/teams/${id}`); } catch (e) { toast(e.message); go(""); return; }
+  const same = S.team && S.team.id === id;
+  if (!same) S.teamLimit = 80;
+  let d; try { d = await api(`/api/teams/${id}?limit=${S.teamLimit}&sig=${same && S.team.sig ? encodeURIComponent(S.team.sig) : ""}`); } catch (e) { toast(e.message); go(""); return; }
   if (location.hash.slice(1) !== "t-" + id) return;
-  const t = d.team, first = !S.team || S.team.id !== t.id, stick = first || nearBottom();
-  const changed = first || JSON.stringify(t) !== JSON.stringify(S.team);
+  const t = d.team, first = !same, stick = first || nearBottom();
+  if (t.same) { t.timeline = S.team.timeline; t.more = S.team.more; }   // niente di nuovo: tengo la cronologia che ho
+  const strip = x => JSON.stringify(Object.assign({}, x, { timeline: null, same: null }));
+  const changed = first || !t.same || strip(t) !== strip(S.team);
   S.team = t; S.cur = null;
   $("#convTitle").textContent = t.title; $("#convFolder").textContent = `${t.collab ? "team collaborativo" : "team"} · ~/${t.folder} · ${t.members.length} membri`;
   $("#moreBtn").hidden = false; $("#filesBtn").hidden = false; $("#docsBtn").hidden = false; $("#composer").hidden = false; composerFor("team");
   const sel = $("#toSel"), keep = sel.value;
   sel.innerHTML = t.members.map(m => `<option value="${esc(m.role)}">a: ${esc(m.role)}</option>`).join("");
   if (t.members.some(m => m.role === keep)) sel.value = keep;
-  if (changed || S.teamView === "office") { renderTeam(); if (stick && S.teamView !== "office") toBottom(); }   // l'ufficio si aggiorna sempre (tempi)
+  if (changed || S.teamView === "office") { renderTeam(); if (stick && S.teamView !== "office" && !S.keepTop) toBottom(); }   // l'ufficio si aggiorna sempre (tempi)
   if (S.tab === "team") renderTeamList();   // se stai guardando le Chat, il team aggiornato non deve rubarti la lista
   S.poll = setTimeout(() => loadTeam(id, true), t.running ? 2500 : 15000);
 }
@@ -698,6 +731,11 @@ function renderTeam() {
   const chips = chipsEl(t, color, lastWork);
   box.innerHTML = "";
   box.append(chips);
+  if (t.more) {
+    const b = el("button", "btn ghost older", "Mostra messaggi precedenti"); b.type = "button";
+    b.onclick = () => loadOlder(() => { S.teamLimit += 80; S.team.sig = null; return loadTeam(t.id, true); });
+    box.append(b);
+  }
   if (!t.timeline.length) box.append(el("div", "empty", `<p>Scrivi al team: il messaggio va a <b>${esc(t.members[0].role)}</b> (o a chi scegli in basso). I membri si passano il lavoro da soli e tu vedi qui tutto lo scambio. Tocca un membro per aprire la sua chat completa.</p>`));
   const conv = {}; t.members.forEach(m => conv[m.role] = m.id);
   let idx = 0;
