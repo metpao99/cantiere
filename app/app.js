@@ -634,6 +634,54 @@ function initFiles() {
   $("#fvBack").onclick = () => { speakStop(); FV.docs ? docsList() : fvList(FV.path); };
   $("#fvReload").onclick = () => FV.file ? fvShow(FV.file) : FV.docs ? docsList() : fvList(FV.path);
 }
+/* ---------- Link: raccolta di quelli comparsi nelle chat ---------- */
+const LK = { scope: "here", req: 0 };
+function linkRow(l, dead) {
+  if (!/^https?:\/\//.test(l.url)) return "";
+  const row = el("div", "lk" + (dead ? " off" : "")), a = el("a", "lkmain"), nm = el("b"), where = el("small"), addr = el("small", "lkurl");
+  a.href = l.url; a.target = "_blank"; a.rel = "noopener";
+  nm.textContent = l.title; where.textContent = [l.app, `da «${l.where}»`, ago(l.created)].filter(Boolean).join(" · ");
+  addr.textContent = l.url.replace(/^https?:\/\//, "").replace(/\/$/, "");
+  a.append(nm, where, addr); row.append(a);
+  const act = el("div", "lkact");
+  if (l.lan && !dead) { const h = el("a", "", "In casa"); h.href = l.lan; h.target = "_blank"; h.rel = "noopener"; h.title = "Indirizzo diretto, senza Tailscale: solo dalla rete di casa"; act.append(h); }
+  const c = el("button", "", "Copia"); c.type = "button"; c.setAttribute("aria-label", "Copia il link di " + l.title);
+  c.onclick = () => copyText(l.url, () => { c.textContent = "Copiato"; setTimeout(() => c.textContent = "Copia", 1500); }, $("#linksDlg"));
+  const g = el("button", "", "Chat"); g.type = "button"; g.setAttribute("aria-label", "Apri la chat " + l.where);
+  g.onclick = () => { $("#linksDlg").close(); closeSide(); go(l.go); };
+  act.append(c, g); row.append(act);
+  return row;
+}
+async function linksLoad() {
+  const here = S.team ? "?team=" + S.team.id : S.cur ? "?conv=" + S.cur.id : "", box = $("#lkList"), req = ++LK.req;
+  if (!here) LK.scope = "all";
+  $("#lkScope").hidden = !here;
+  document.querySelectorAll("#lkScope button").forEach(b => { b.setAttribute("aria-pressed", String(b.dataset.s === LK.scope)); if (b.dataset.s === "here") b.textContent = S.team ? "Questo team" : "Questa chat"; });
+  if (!box.children.length) box.append(el("p", "muted small", "Cerco i link…"));
+  let links;
+  try { links = (await api("/api/links" + (LK.scope === "here" ? here : ""))).links; }
+  catch (e) { if (req === LK.req) { box.innerHTML = ""; box.append(el("p", "muted small", "Non riesco a caricare i link. Riprova con «Ricarica».")); } return; }
+  if (req !== LK.req) return;   // nel frattempo si è cambiato filtro
+  box.innerHTML = "";
+  const group = (title, list) => { if (list.length) box.append(el("h3", "", title), ...list.map(l => linkRow(l))); };
+  group("App e anteprime sul NAS", links.filter(l => l.nas && l.alive));
+  group("Pagine web", links.filter(l => !l.nas));
+  const dead = links.filter(l => l.nas && !l.alive);
+  if (dead.length) { const d = el("details", "", `<summary>Non rispondono adesso (${dead.length})</summary>`); d.append(...dead.map(l => linkRow(l, true))); box.append(d); }
+  if (!links.length) box.append(el("p", "muted small", LK.scope === "here" ? "Qui non ci sono ancora link. Guarda in «Tutte»." : "Nessun link nelle chat."));
+}
+function linksOpen() { LK.scope = S.team || S.cur ? "here" : "all"; $("#lkList").innerHTML = ""; linksLoad(); $("#linksDlg").showModal(); }
+function initLinks() {
+  $("#linksBtn").onclick = linksOpen; $("#lkReload").onclick = linksLoad;
+  document.querySelectorAll("#lkScope button").forEach(b => b.onclick = () => { LK.scope = b.dataset.s; $("#lkList").innerHTML = ""; linksLoad(); });
+}
+/* copia negli appunti; in http (rete di casa) serve il vecchio metodo, dentro la finestra aperta se c'è */
+function copyText(txt, done, host) {
+  if (navigator.clipboard && isSecureContext) return navigator.clipboard.writeText(txt).then(done, () => toast("Copia non riuscita"));
+  const t = el("textarea"); t.value = txt; (host || document.body).append(t); t.select(); const ok = document.execCommand("copy"); t.remove();
+  if (ok) done(); else toast("Copia non riuscita");
+}
+
 function openNew() { if (S.tab === "team") return openNewTeam(); closeSide(); $("#newDir").value = ""; browse(S.browse || ""); $("#newDlg").showModal(); }
 async function mkdir() {
   const name = $("#newDir").value.trim(); if (!name) return;
@@ -1373,7 +1421,7 @@ function init() {
   initTeam(); renderTabs();
   $("#sbSel").onchange = () => { localStorage.setItem("cantiere-statusbar", $("#sbSel").value); toast("iOS la cambia solo riaggiungendo l'app alla Home: vedi la spiegazione qui sopra"); };
   $("#schemeSel").onchange = () => { localStorage.setItem("cantiere-scheme", $("#schemeSel").value); applyTheme(); renderThemes(); };
-  initEdgeSwipe(); initConvDlg(); initFiles();
+  initEdgeSwipe(); initConvDlg(); initFiles(); initLinks();
   $("#tokenSave").onclick = saveToken;
   $("#testBtn").onclick = testClaude;
   $("#notesSave").onclick = saveNotes;
@@ -1410,8 +1458,7 @@ function init() {
     const b = e.target.closest(".copy"); if (!b) return;
     const txt = b.closest(".code").querySelector("code").textContent;
     const done = () => { b.textContent = "Copiato"; setTimeout(() => b.textContent = "Copia", 1500); };
-    if (navigator.clipboard && isSecureContext) navigator.clipboard.writeText(txt).then(done, () => toast("Copia non riuscita"));
-    else { const t = el("textarea"); t.value = txt; document.body.append(t); t.select(); document.execCommand("copy"); t.remove(); done(); }
+    copyText(txt, done);
   });
   addEventListener("hashchange", route);
   /* tornando sull'app (iPhone la sospende in background) ricarico lo stato */

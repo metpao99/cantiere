@@ -365,6 +365,22 @@ body.kb .composer{padding-bottom:7px}
 /* (con la barra piena il margine di sicurezza in alto è 0, quindi lì non cambia nulla) */
 .top{padding-top:calc(env(safe-area-inset-top) * 1.3 + 6px)}
 #side{padding-top:calc(env(safe-area-inset-top) * 1.3)}
+/* =================== menu Link =================== */
+#backTeam:not([hidden]) ~ #updTop span{display:none}   /* con «← Team» e «Aggiorna» insieme la barra non ci starebbe */
+#lkScope{align-self:flex-start;margin:0}
+#lkScope button{min-height:40px;padding:5px 16px}
+#lkList{display:flex;flex-direction:column}
+#lkList h3{margin:12px 0 2px;font-size:.82rem;color:var(--muted);font-weight:650}
+.lk{border-bottom:1px solid var(--line);padding:4px 0;min-width:0}
+.lkmain{display:flex;flex-direction:column;padding:6px 0 2px;color:var(--fg);text-decoration:none;min-width:0}
+.lkmain b{color:var(--accent);font-size:.98rem;line-height:1.35;overflow-wrap:anywhere}
+.lkmain small{font-size:.78rem;color:var(--muted)}
+.lkmain .lkurl{font:.72rem var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lkact{display:flex;gap:20px}
+.lkact a,.lkact button{min-height:44px;display:flex;align-items:center;border:0;background:none;padding:0;font-size:.84rem;font-weight:600;color:var(--accent);text-decoration:none}
+#lkList details{margin-top:12px}
+#lkList summary{min-height:44px;display:flex;align-items:center;font-size:.84rem;font-weight:600;color:var(--muted);cursor:pointer}
+.lk.off b{color:var(--muted)}
 /* =================== vista Ufficio del team: il Palazzo (pixel art) =================== */
 .vsw{flex:none;display:flex;padding:2px;border-radius:99px;background:var(--soft);margin-right:4px}
 .vsw button{border:0;background:none;border-radius:99px;padding:5px 11px;font-size:.8rem;font-weight:650;color:var(--muted)}
@@ -435,6 +451,8 @@ body.kb .composer{padding-bottom:7px}
       <div class="ttl"><b id="convTitle">Cantiere</b><small id="convFolder"></small></div>
       <button class="updbtn ghost" id="backTeam" hidden>← Team</button>
       <button class="updbtn" id="updTop" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span id="updTopLbl">Aggiorna</span></button>
+      <button class="iconbtn" id="linksBtn" aria-label="Link delle chat">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 14a4 4 0 0 0 5.7 0l3.1-3.1a4 4 0 0 0-5.7-5.7L12 6.3"/><path d="M14 10a4 4 0 0 0-5.7 0l-3.1 3.1a4 4 0 0 0 5.7 5.7L12 17.7"/></svg></button>
       <button class="iconbtn" id="docsBtn" aria-label="Documenti .md del progetto" hidden>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M9 12h6M9 16h4"/></svg></button>
       <button class="iconbtn" id="filesBtn" aria-label="File della cartella" hidden>
@@ -512,6 +530,14 @@ body.kb .composer{padding-bottom:7px}
     </div>
   </div>
   <footer><button type="button" class="btn ghost" id="fvReload">Ricarica</button><button class="btn" value="cancel">Chiudi</button></footer>
+</form></dialog>
+<dialog id="linksDlg"><form method="dialog" class="dlg">
+  <header><h2>Link</h2><button class="iconbtn" value="cancel" aria-label="Chiudi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
+  <div class="body">
+    <div class="vsw" id="lkScope"><button type="button" data-s="here">Questa chat</button><button type="button" data-s="all">Tutte</button></div>
+    <div id="lkList"></div>
+  </div>
+  <footer><button type="button" class="btn ghost" id="lkReload">Ricarica</button><button class="btn" value="cancel">Chiudi</button></footer>
 </form></dialog>
 <dialog id="teamNewDlg"><form method="dialog" class="dlg" id="teamForm">
   <header><h2>Nuovo team</h2><button class="iconbtn" value="cancel" aria-label="Chiudi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>

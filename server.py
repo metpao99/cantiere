@@ -20,6 +20,7 @@ API (tutte richiedono il login, tranne /api/state e /api/login)
   POST   /api/folders                    {path, name} crea una cartella
   GET    /api/files?path=rel             sottocartelle e file (non nascosti) di una cartella sotto --root
   GET    /api/docs?path=rel[&path=…]     file .md delle cartelle indicate (i più recenti prima)
+  GET    /api/links[?conv=id|team=id]    link comparsi nelle chat, con titolo e stato di quelli alle app del NAS
   GET    /api/file?path=rel[&raw=1]      contenuto di un file: JSON {text|image|binary} oppure, con raw, i byte (immagini)
   GET    /api/convs                      elenco conversazioni
   POST   /api/convs                      {folder, model, mode, effort} nuova conversazione
@@ -51,12 +52,13 @@ Tutto il resto viene servito dalla cartella ./app
 """
 import argparse, base64, datetime, hashlib, hmac, json, mimetypes, os, re, secrets, shutil, signal
 import sqlite3, subprocess, sys, threading, time, urllib.error, uuid
+import links
 import update as updater   # lo stesso script che si usa dal terminale (python3 update.py)
 from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-APP_VERSION = "3.18"   # aumentalo a ogni modifica pubblicata (si vede in Impostazioni)
+APP_VERSION = "3.19"   # aumentalo a ogni modifica pubblicata (si vede in Impostazioni)
 BASE = os.path.dirname(os.path.abspath(__file__))
 APP_DIR = os.path.join(BASE, "app")
 DB_PATH = os.path.join(BASE, "cantiere.db")
@@ -1247,6 +1249,14 @@ class Handler(BaseHTTPRequestHandler):
             rel = rel_of(full)
             return self.send_json(200, {"path": rel, "root": ROOT, "dirs": dirs, "files": files,
                                         "parent": None if not rel else os.path.dirname(rel)})
+        if path == "/api/links":      # link comparsi nelle chat: di una chat, di un team o tutti
+            qs = parse_qs(u.query)
+            ids = None
+            if qs.get("team"):
+                ids = {m["id"] for m in team_members(qs["team"][0])}
+            elif qs.get("conv"):
+                ids = {qs["conv"][0]}
+            return self.send_json(200, {"links": links.collect(q, ids)})
         if path == "/api/docs":
             return self.send_json(200, {"docs": find_docs((parse_qs(u.query).get("path") or [""])[:12])})
         if path == "/api/file":

@@ -94,3 +94,7 @@ indicatore a puntini e cursore durante la scrittura, evidenziatore del codice `h
   Team collaborativi: con brainstorming/piano chi è in pausa va nello Studio; chi manda un messaggio passa dalla Posta.
 - Per modificare il Cantiere usare un clone a parte (es. `~/.cache/cantiere-lavoro`), mai la cartella in uso: i file di
   `app/` sono serviti subito, mentre `server.py` cambia solo al riavvio. Si installa da Impostazioni → Aggiorna.
+- Menu «Link» (v3.19): icona a catena nella barra in alto → link comparsi nelle chat, di questa chat/team o tutti. `links.py`
+  legge solo i messaggi nuovi (elenco in memoria), riunisce gli indirizzi della stessa app (l'IP di casa cambia; mappa HTTPS
+  letta da `tailscale serve status --json`, sola lettura), prende il titolo dalla pagina e controlla se risponde (porte
+  8765–8799 su 127.0.0.1, valido 90 s). Quelle che non rispondono stanno in un gruppo chiuso in fondo.
