@@ -84,3 +84,13 @@ indicatore a puntini e cursore durante la scrittura, evidenziatore del codice `h
   dettagli degli strumenti (`slim_blocks`; si caricano aprendo lo strumento con `/api/tool`). Il team manda una firma
   (`sig` = numero e ultimo id dei messaggi): se il telefono ce l'ha già, risposta senza cronologia (`same`).
   Cronologia del team: ultimi 80 elementi. Misure su Gioco politico: chat 3,5 MB → 142 KB, controllo team 710 → 0,8 KB.
+- «Palazzo» (v3.18, sostituisce la stanza in assonometria v3.2–v3.12): sezione di un palazzo con una stanza per attività
+  (Studio ragiona/scrive, Posta messaggi, Archivio legge/web, Officina modifica/salva, Laboratorio prove/comandi, Salotto
+  pausa); i personaggi si spostano per la scala centrale, le stanze vuote sono in penombra. Tutto dentro `renderOffice`
+  (funzione chiusa: nessun nome globale nuovo). Un tocco apre la scheda: frase, incarico, passi per stanza, chat, impostazioni.
+  Server: quasi tutto passa da Bash, quindi `step_kind`/`step_label` ricavano attività e oggetto dal comando (~97% dei passi
+  veri riconosciuti); `run_activity(full)` aggiunge `phrase` (ultimo testo), `steps`, `errors`; `mission` = ultimo messaggio
+  ricevuto; `energy` = quanto resta della finestra di 5 ore. `STAY` tiene il personaggio nella stanza 8 s dopo lo strumento.
+  Team collaborativi: con brainstorming/piano chi è in pausa va nello Studio; chi manda un messaggio passa dalla Posta.
+- Per modificare il Cantiere usare un clone a parte (es. `~/.cache/cantiere-lavoro`), mai la cartella in uso: i file di
+  `app/` sono serviti subito, mentre `server.py` cambia solo al riavvio. Si installa da Impostazioni → Aggiorna.

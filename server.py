@@ -56,7 +56,7 @@ from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-APP_VERSION = "3.17"   # aumentalo a ogni modifica pubblicata (si vede in Impostazioni)
+APP_VERSION = "3.18"   # aumentalo a ogni modifica pubblicata (si vede in Impostazioni)
 BASE = os.path.dirname(os.path.abspath(__file__))
 APP_DIR = os.path.join(BASE, "app")
 DB_PATH = os.path.join(BASE, "cantiere.db")
@@ -302,6 +302,8 @@ class Run:
         self.sid = conv.get("claude_sid")
         self.started = time.time()
         self.key = secrets.token_urlsafe(24)
+        self.tool_end = 0      # quando è finito l'ultimo strumento (vista Ufficio)
+        self.pending = ""      # strumento che Claude sta preparando (es. un file lungo da scrivere)
 
     def emit(self, ev):
         with self.cond:
@@ -338,6 +340,8 @@ class Run:
             elif et == "content_block_start" and (ev.get("content_block") or {}).get("type") == "text":
                 self.blocks.append({"type": "text", "text": ""})
                 self.emit({"op": "text_start"})
+            elif et == "content_block_start" and (ev.get("content_block") or {}).get("type") == "tool_use":
+                self.pending = ev["content_block"].get("name") or ""
             elif et == "content_block_delta" and (ev.get("delta") or {}).get("type") == "text_delta":
                 piece = ev["delta"].get("text", "")
                 if not self.blocks or self.blocks[-1]["type"] != "text":
@@ -358,6 +362,7 @@ class Run:
                     b = {"type": "tool", "id": c.get("id"), "name": c.get("name"), "summary": summary,
                          "detail": detail, "status": "run"}
                     self.tool_index[c.get("id")] = b
+                    self.pending = ""
                     self.blocks.append(b)
                     self.emit({"op": "tool", "block": b})
         elif t == "user":
@@ -367,6 +372,7 @@ class Run:
                     if b:
                         txt = result_text(c.get("content"))
                         b["status"] = "err" if c.get("is_error") else "ok"
+                        self.tool_end = time.time()
                         b["result"] = txt[:4000] + ("\n…" if len(txt) > 4000 else "")
                         self.emit({"op": "result", "id": b["id"], "status": b["status"], "result": b["result"]})
         elif t == "rate_limit_event":
@@ -571,23 +577,112 @@ Segui questo regolamento. Se il progetto su cui lavori ha in `AGENTS.md` (o `CLA
 """
 
 
-def run_activity(cid):
-    """Cosa sta facendo adesso un membro (per la vista Ufficio): ultimo blocco della risposta in corso."""
+FILE_RE = re.compile(r"[\w@.~/-]*[\w-]\.(?:js|mjs|ts|py|css|html|json|md|sh|svg|png|jpe?g|txt|csv|sql|db|log|webmanifest|ya?ml)\b")
+STAY = 8   # secondi: finito uno strumento il personaggio resta lì ancora un po', se no correrebbe sempre avanti e indietro
+
+
+def step_kind(name, cmd):
+    """Che attività è uno strumento, per la stanza dell'ufficio. Quasi tutto passa da Bash: guardo il comando."""
+    if name in ("Read", "Glob", "Grep", "LS", "NotebookRead"):
+        return "read"
+    if name in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
+        return "edit"
+    if name.startswith("Web"):
+        return "web"
+    if name == "TodoWrite":
+        return "plan"
+    if name != "Bash":
+        return "command"
+    if re.search(r"team\.py\s+invia", cmd):
+        return "message"
+    if re.search(r"\bgit\b[^;&|\n]*\b(commit|push|merge|tag)\b", cmd):
+        return "save"
+    if re.search(r"\bsed\s+-i|cat\s*>+\s*\S|\btee\b|\.write\(|write_text|json\.dump\(|open\([^)]*['\"]w|\b(cp|mv|mkdir|rm|patch)\s", cmd):
+        return "edit"
+    if re.search(r"node --(check|test)|py_compile|\bcurl\b|\btests?\b|prova|\bnode |\bnpm |simula|start\.sh|server\.py", cmd):
+        return "test"
+    if re.search(r"\b(cat|grep|rg|head|tail|ls|find|wc)\b|sed -n|git (log|diff|status|show)", cmd):
+        return "read"
+    return "command"
+
+
+def short_file(text):
+    """Primo file nominato in un comando, con al massimo la sua cartella."""
+    m = FILE_RE.search(text)
+    return "/".join(m.group(0).split("/")[-2:]).lstrip("~./") if m else ""
+
+
+def step_label(kind, name, summary, detail):
+    """Oggetto dell'azione in parole («motore/stato.js», «sintassi»): i comandi grezzi sul telefono non si leggono."""
+    if kind == "message":
+        m = re.search(r"team\.py\s+invia\s+([\w-]+)", detail)
+        return m.group(1) if m else ""
+    if name != "Bash":
+        return (short_file(summary) or summary)[:90] if kind in ("read", "edit") else summary[:90]
+    if summary and summary[:60] != detail[:60]:    # descrizione scritta da Claude
+        return summary[:90]
+    if kind == "save":
+        m = re.search(r"commit\b[^\n]*?\s-\w*m\s*(['\"])(.+?)(?:\1|\n|$)", detail)
+        return m.group(2)[:90] if m else "invio a GitHub" if "push" in detail else "lavoro in git"
+    if kind == "test":
+        for pat, lbl in ((r"node --test|\btests?/|npm (run )?test", "test automatici"), (r"node --check|py_compile", "sintassi dei file"),
+                         (r"simula", "simulazione"), (r"\bcurl\b", "risposte dell'app")):
+            if re.search(pat, detail):
+                return lbl
+    body = re.sub(r"^\s*cd\s+[^;&\n]+(;|&&|\n)\s*", "", detail)
+    return short_file(body) or {"read": "storia di git" if "git " in body else "file del progetto", "edit": "file del progetto",
+                                "test": "il lavoro fatto"}.get(kind, "comando sul NAS")
+
+
+def plain(text, n=240):
+    """Testo di un messaggio senza Markdown, su una riga: per fumetti e incarichi."""
+    text = re.sub(r"```.*?(```|$)", " ", text, flags=re.S)
+    text = re.sub(r"\[([^\]\n]+)\]\([^)\s]+\)", r"\1", text)
+    text = re.sub(r"^\s*(#+|>|[-*])\s+", "", text, flags=re.M)
+    text = re.sub(r"\*+|`+", "", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    return text if len(text) <= n else text[:n].rsplit(" ", 1)[0] + "…"
+
+
+def run_activity(cid, full=False):
+    """Cosa sta facendo adesso un membro (per la vista Ufficio). Con full anche la frase con cui lo spiega
+    e i passi del turno contati per tipo."""
     r = RUNS.get(cid)
     if not r:
         return None
     act = {"since": int(r.started), "kind": "think", "text": ""}
     blocks = list(r.blocks)
-    if blocks:
-        b = blocks[-1]
-        if b["type"] == "tool" and b.get("status") == "run":
-            act.update(kind="tool", tool=b.get("name") or "", text=str(b.get("summary") or "")[:120])
-            m = re.search(r"team\.py\s+invia\s+([\w-]+)", (b.get("detail") or "") + " " + (b.get("summary") or ""))
-            if m:
-                act.update(kind="message", to=m.group(1))
-        elif b["type"] == "text":
-            act.update(kind="write", text=b.get("text", "")[-120:].strip())
+    last = blocks[-1] if blocks else None
+    if r.pending in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
+        act.update(kind="edit", text="un file")
+    elif last and last["type"] == "text":
+        act.update(kind="write")
+    elif last and last["type"] == "tool" and (last.get("status") == "run" or time.time() - r.tool_end < STAY):
+        kind = step_kind(last.get("name") or "", last.get("detail") or "")
+        act.update(kind=kind, text=step_label(kind, last.get("name") or "", str(last.get("summary") or ""), last.get("detail") or ""))
+        if kind == "message":
+            act["to"] = act["text"]
+    if full:
+        texts = [b["text"] for b in blocks if b["type"] == "text" and b.get("text", "").strip()]
+        act["phrase"] = plain(texts[-1]) if texts else ""
+        n = {}
+        for b in blocks:
+            if b["type"] == "tool":
+                k = step_kind(b.get("name") or "", b.get("detail") or "")
+                n[k] = n.get(k, 0) + 1
+        act["steps"] = n
+        act["errors"] = sum(1 for b in blocks if b["type"] == "tool" and b.get("status") == "err")
     return act
+
+
+def member_mission(cid):
+    """Ultimo incarico ricevuto da un membro: chi l'ha mandato e l'inizio del messaggio."""
+    row = q("SELECT blocks, meta FROM msgs WHERE conv_id = ? AND role = 'user' ORDER BY id DESC LIMIT 1", (cid,), one=True)
+    if not row:
+        return None
+    text = next((b["text"] for b in json.loads(row["blocks"]) if b.get("type") == "text" and b.get("text")), "")
+    text = re.sub(r"^Da [«\"]?[\w-]+[»\"]?\s*[.:,]\s*", "", plain(text, 200))
+    return {"from": json.loads(row["meta"]).get("from") or "tu", "text": text} if text else None
 
 
 def team_phase(t, members):
@@ -643,7 +738,7 @@ def team_out(t, full=False, limit=80, sig=None):
     t = dict(t)
     ms = team_members(t["id"])
     queued = {r["conv_id"]: r["n"] for r in q("SELECT conv_id, COUNT(*) AS n FROM inbox GROUP BY conv_id")}
-    t["members"] = [dict(conv_out(m), queued=queued.get(m["id"], 0), activity=run_activity(m["id"])) for m in ms]
+    t["members"] = [dict(conv_out(m), queued=queued.get(m["id"], 0), activity=run_activity(m["id"], full)) for m in ms]
     t["running"] = any(m["running"] or m["queued"] for m in t["members"])
     if full:
         ids = [m["id"] for m in ms]
@@ -651,6 +746,11 @@ def team_out(t, full=False, limit=80, sig=None):
         ph = ",".join("?" * len(ids))
         st = q(f"SELECT COUNT(*) AS n, MAX(id) AS mx FROM msgs WHERE conv_id IN ({ph})", ids, one=True) if ids else {"n": 0, "mx": 0}
         t["sig"] = f"{st['n']}-{st['mx']}-{len(ids)}-{limit}"
+        for m in t["members"]:
+            m["mission"] = member_mission(m["id"])
+        w = (get_usage() or {}).get("five_hour") or {}
+        if "pct" in w:   # energia dell'ufficio: quanto resta della finestra di 5 ore (piena se è già ripartita)
+            t["energy"] = 100 if (w.get("resetsAt") or 0) < time.time() else max(0, 100 - w["pct"])
         if t.get("collab"):
             t["phase"] = team_phase(t, ms)
         if sig and sig == t["sig"]:   # niente di nuovo: il telefono tiene la cronologia che ha già (molti KB in meno ogni 2,5 s)

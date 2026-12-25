@@ -772,313 +772,234 @@ function renderTeam() {
   SEEN.fresh = false;
 }
 
-/* ---------- vista Ufficio: stanza in pixel art vista in assonometria ---------- */
-const READ_TOOLS = /^(Read|Glob|Grep|NotebookRead|LS)$/, EDIT_TOOLS = /^(Write|Edit|MultiEdit|NotebookEdit)$/;
-function deskState(m, last) {
-  const a = m.activity;
-  if (!m.running) {
-    if (m.queued) return ["queued", `In coda: ${m.queued} messagg${m.queued > 1 ? "i" : "io"} da leggere`];
-    if (last && last.denied && last.denied.length) return ["blocked", "Bloccato da un permesso: tocca per sistemare"];
-    return ["idle", "In pausa"];
+/* ---------- vista Ufficio: il Palazzo, una stanza per ogni attività (pixel art) ---------- */
+/* Tutto dentro una funzione: app.js non ha moduli e i nomi globali si pestano (vedi v3.13). Fuori esce solo renderOffice. */
+const renderOffice = (() => {
+  const W = 176, H = 146, FLOOR = [46, 94, 142], ROOM_X = [3, 94], ROOM_W = 79, STAIR = 88;
+  const ROOMS = ["Studio", "Posta", "Archivio", "Officina", "Laboratorio", "Salotto"], ROOM_ICON = ["think", "message", "read", "edit", "test", "idle"];
+  // attività (da run_activity del server) → [testo, stanza, icona]
+  const ACT = {
+    think: ["Ragiona", 0], write: ["Sta scrivendo", 0], plan: ["Organizza il lavoro", 0, "write"], message: ["Scrive a", 1], queued: ["In coda:", 1],
+    read: ["Legge", 2], web: ["Cerca sul web:", 2], edit: ["Modifica", 3], save: ["Salva:", 3],
+    test: ["Prova:", 4], command: ["Esegue:", 4], blocked: ["Bloccato da un permesso", 4], idle: ["In pausa", 5],
+  };
+  const EFFORT = { low: "basso", medium: "medio", high: "alto", xhigh: "molto alto", max: "massimo" };
+  const RGB = { light: ["#1f5f8b", "#9a4f1a", "#2f7a3d", "#7a3d8f", "#a3361f", "#5d6b12"], dark: ["#7db9e8", "#eea36b", "#7fd08f", "#cf9be0", "#ec8a72", "#c8d46a"] };
+  const WALL = { light: ["#eadfc8", "#d5e2ea", "#e6d2bb", "#dcdcc9", "#cfe3da", "#eed8d0"], dark: ["#4a4338", "#35434d", "#4a3b30", "#42443a", "#33483f", "#4b3a3a"] };
+  const HAIR = ["#4a3426", "#b5651d", "#1f1b1a", "#c9a24b", "#6b2d1f", "#8a8f96"];
+  const BACK = ["..hhhhh..", ".hhhhhhh.", ".hhhhhhh.", ".hhhhhhh.", "..shhhs..", "...sss...", ".bbbbbbb.", "bbbbbbbbb", "bbbbbbbbb", "sbbbbbbbs", ".bbbbbbb.", "..ppppp.."];
+  const FRONT = ["..hhhhh..", ".hhhhhhh.", ".hsssssh.", ".ssesess.", "..sssss..", "...sss...", ".bbbbbbb.", "bbbbbbbbb", "bbbbbbbbb", "sbbbbbbbs", ".bbbbbbb.", "..ppppp.."];
+  const LEGS = [["..pp.pp..", "..pp.pp..", "..kk.kk.."], ["..pp.pp..", ".pp...pp.", ".kk...kk."], ["..pp.pp..", "...p.p...", "..kk.kk.."]];
+  const ICON = {
+    think: [".#####.", "#######", "#.#.#.#", "#######", ".#####.", ".##....", "#......"],
+    write: [".....##", "....###", "...###.", "..###..", ".###...", "###....", "##....."],
+    read: ["##...##", "###.###", "###.###", "###.###", "###.###", "###.###", "..#.#.."],
+    edit: [".####..", "######.", ".####..", "...#...", "...#...", "...#...", "...#..."],
+    test: ["..###..", "...#...", "..#.#..", "..#.#..", ".#...#.", ".#####.", "#######"],
+    save: ["######.", "#.##.##", "#.##..#", "#.....#", "#.###.#", "#.###.#", "#######"],
+    command: ["#......", ".#.....", "..#....", ".#.....", "#......", ".......", "...####"],
+    web: ["..###..", ".#.#.#.", "#..#..#", "#######", "#..#..#", ".#.#.#.", "..###.."],
+    message: [".......", "#######", "##...##", "#.#.#.#", "#..#..#", "#######", "......."],
+    idle: ["####...", "..#....", ".#.....", "####...", "....###", ".....#.", "....###"],
+    queued: ["#######", ".#...#.", "..###..", "...#...", "..#.#..", ".#####.", "#######"],
+    blocked: ["..###..", "..###..", "..###..", "..###..", ".......", "..###..", "..###.."],
+  };
+  const FONT = { A: "010101111101101", B: "110101110101110", C: "011100100100011", D: "110101101101110", F: "111100110100100", H: "101101111101101", I: "111010010010111",
+    L: "100100100100111", N: "110101101101101", O: "010101101101010", P: "110101110100100", R: "110101110101101", S: "011100010001110", T: "111010010010010", U: "101101101101111", V: "101101101101010" };
+  const Z = ["###", "..#", ".#.", "#..", "###"], BANG = ["#", "#", "#", ".", "#"];
+  const O = { team: null, ms: [], sel: null, cv: null, house: null, f: 0, last: 0, raf: 0, seen: null, meeting: false };
+  const isDark = () => document.documentElement.classList.contains("dark");
+  const still = matchMedia("(prefers-reduced-motion: reduce)");
+  const rgbOf = m => (isDark() ? RGB.dark : RGB.light)[m.i % 6];
+  const clock = s => s >= 60 ? Math.floor(s / 60) + " min" : s + " s";
+  function h(tag, at, ...kids) {   // solo testo, mai HTML: qui passano messaggi e nomi di file
+    const e = document.createElement(tag);
+    for (const k in at || {}) { const v = at[k]; if (v == null || v === false) continue; if (k === "onclick") e.onclick = v; else e.setAttribute(k, v); }
+    kids.flat().forEach(k => { if (k != null && k !== false) e.append(k); });
+    return e;
   }
-  if (!a || a.kind === "think") return ["think", "Ragiona…"];
-  if (a.kind === "write") return ["write", "Scrive: " + (a.text || "…")];
-  if (a.kind === "message") return ["message", `Scrive a «${a.to}»`];
-  const t = a.tool || "", s = a.text || "";
-  if (READ_TOOLS.test(t)) return ["read", "Legge " + s];
-  if (EDIT_TOOLS.test(t)) return ["edit", (t === "Write" ? "Scrive " : "Modifica ") + s];
-  if (/^Web/.test(t)) return ["web", "Sul web: " + s];
-  if (t === "TodoWrite") return ["plan", "Organizza il lavoro"];
-  if (t === "Task" || t === "Agent") return ["command", "Sotto-agente: " + s];
-  return ["command", "Comando: " + s];
-}
-const OFF = { W: 176, H: 132, ox: 88, oy: 44, raf: 0, frame: 0, last: 0, members: [], canvas: null,
-  collab: false, walkers: {}, seen: null, team: null, mail: {}, meeting: false, nextWander: {} };
-const ROLE_RGB = { light: ["#1f5f8b", "#9a4f1a", "#2f7a3d", "#7a3d8f", "#a3361f", "#5d6b12"], dark: ["#7db9e8", "#eea36b", "#7fd08f", "#cf9be0", "#ec8a72", "#c8d46a"] };
-const SLOTS = [[1.6, 1.4], [5.8, 1.4], [1.6, 4.6], [5.8, 4.6], [1.6, 7.8], [5.8, 7.8]];
-const PAL = {
-  light: { f1: "#d8c7a8", f2: "#ccb998", wl: "#ece6da", wr: "#e0d9cb", edge: "#b9ad97", dt: "#b98552", dl: "#94663c", dr: "#7d5531",
-    mon: "#2a2f37", win: "#a8daf2", winb: "#ffffff", pot: "#b8683b", leaf: "#4f9a4a", leaf2: "#3d7d3a", board: "#fafaf5", frame: "#8a8f96",
-    skin: "#f1c7a5", hair: "#4a3426", stool: "#5a6069", shadow: "rgba(0,0,0,.12)" },
-  dark: { f1: "#3b3446", f2: "#342d3e", wl: "#2c2836", wr: "#26222f", edge: "#1c1924", dt: "#7a5436", dl: "#5f412a", dr: "#4f3622",
-    mon: "#14171c", win: "#1e3553", winb: "#c9d8ef", pot: "#8a4c2b", leaf: "#3f7d3b", leaf2: "#2f612d", board: "#d9dbe0", frame: "#5b6068",
-    skin: "#d9a982", hair: "#2b1f17", stool: "#3d424a", shadow: "rgba(0,0,0,.25)" },
-};
-const STAND_BACK = ["..hhhhh..", ".hhhhhhh.", ".hhhhhhh.", ".hhhhhhh.", "..shhhs..", "...sss...", ".bbbbbbb.", "bbbbbbbbb", "bbbbbbbbb", "sbbbbbbbs", ".bbbbbbb.", "..ppppp.."];
-const STAND_FRONT = ["..hhhhh..", ".hhhhhhh.", ".hsssssh.", ".ssesess.", "..sssss..", "...sss...", ".bbbbbbb.", "bbbbbbbbb", "bbbbbbbbb", "sbbbbbbbs", ".bbbbbbb.", "..ppppp.."];
-const LEGS = [["..pp.pp..", "..pp.pp..", "..kk.kk.."], ["..pp.pp..", ".pp...pp.", ".kk...kk."], ["..pp.pp..", "...p.p...", "..kk.kk.."]];
-const SPR_BACK = ["..hhhhh..", ".hhhhhhh.", ".hhhhhhh.", ".hhhhhhh.", "..shhhs..", "...sss...", ".bbbbbbb.", "bbbbbbbbb", "bbbbbbbbb", "dbbbbbbbd", ".bbbbbbb.", ".dd...dd."];
-const isoP = (gx, gy, z = 0) => [OFF.ox + (gx - gy) * 8, OFF.oy + (gx + gy) * 4 - z];
-function poly(c, pts, col) { c.fillStyle = col; c.beginPath(); pts.forEach(([x, y], i) => i ? c.lineTo(x, y) : c.moveTo(x, y)); c.closePath(); c.fill(); }
-function isoBox(c, gx, gy, w, d, h, z, top, left, right) {
-  poly(c, [isoP(gx, gy + d, z), isoP(gx + w, gy + d, z), isoP(gx + w, gy + d, z + h), isoP(gx, gy + d, z + h)], left);
-  poly(c, [isoP(gx + w, gy, z), isoP(gx + w, gy + d, z), isoP(gx + w, gy + d, z + h), isoP(gx + w, gy, z + h)], right);
-  poly(c, [isoP(gx, gy, z + h), isoP(gx + w, gy, z + h), isoP(gx + w, gy + d, z + h), isoP(gx, gy + d, z + h)], top);
-}
-const px = (c, x, y, w, h, col) => { c.fillStyle = col; c.fillRect(Math.round(x), Math.round(y), w, h); };
-function drawSprite(c, rows, x, y, pal, headDy = 0) {
-  rows.forEach((r, j) => { for (let i = 0; i < r.length; i++) { const col = pal[r[i]]; if (col) px(c, x + i, y + j + (j < 6 ? headDy : 0), 1, 1, col); } });
-}
-const GLYPH = { z: ["###", "..#", ".#.", "#..", "###"], "!": ["#", "#", "#", ".", "#"] };
-function glyph(c, g, x, y, col) { GLYPH[g].forEach((r, j) => { for (let i = 0; i < r.length; i++) if (r[i] === "#") px(c, x + i, y + j, 1, 1, col); }); }
-function drawRoom(c, P, dark) {
-  const H = 38;
-  poly(c, [isoP(0, 0), isoP(0, 10), isoP(0, 10, H), isoP(0, 0, H)], P.wl);            // parete sinistra
-  poly(c, [isoP(0, 0), isoP(10, 0), isoP(10, 0, H), isoP(0, 0, H)], P.wr);            // parete destra
-  poly(c, [isoP(0, 0, H), isoP(0, 10, H), isoP(0, 10, H + 2), isoP(0, 0, H + 2)], P.edge);
-  poly(c, [isoP(0, 0, H), isoP(10, 0, H), isoP(10, 0, H + 2), isoP(0, 0, H + 2)], P.edge);
-  for (let i = 0; i < 10; i++) for (let k = 0; k < 10; k++)
-    poly(c, [isoP(i, k), isoP(i + 1, k), isoP(i + 1, k + 1), isoP(i, k + 1)], (i + k) % 2 ? P.f1 : P.f2);
-  // finestra sulla parete destra (di sera con le stelle)
-  poly(c, [isoP(3.5, 0, 14), isoP(7, 0, 14), isoP(7, 0, 31), isoP(3.5, 0, 31)], P.frame);
-  poly(c, [isoP(3.7, 0, 15), isoP(6.8, 0, 15), isoP(6.8, 0, 30), isoP(3.7, 0, 30)], P.win);
-  poly(c, [isoP(5.2, 0, 15), isoP(5.4, 0, 15), isoP(5.4, 0, 30), isoP(5.2, 0, 30)], P.frame);
-  if (dark) [[4.3, 26], [6.2, 22], [4.8, 19]].forEach(([g, z]) => { const [x, y] = isoP(g, 0, z); px(c, x, y, 1, 1, P.winb); });
-  else { const [x, y] = isoP(4.2, 0, 26); px(c, x, y, 3, 1, P.winb); px(c, x + 1, y - 1, 3, 1, P.winb); }
-  // lavagna sulla parete sinistra con due scarabocchi
-  poly(c, [isoP(0, 3, 13), isoP(0, 7.4, 13), isoP(0, 7.4, 30), isoP(0, 3, 30)], P.frame);
-  poly(c, [isoP(0, 3.2, 14), isoP(0, 7.2, 14), isoP(0, 7.2, 29), isoP(0, 3.2, 29)], P.board);
-  [["#1f5f8b", 4, 26, 12], ["#a3361f", 4.4, 22, 8], ["#2f7a3d", 4.2, 18, 14]].forEach(([col, g, z, n]) => {
-    for (let i = 0; i < n; i++) { const [x, y] = isoP(0, g + i * 0.2, z); px(c, x, y, 1, 1, col); } });
-  // bancone con la macchinetta del caffè (contro la parete sinistra, davanti)
-  isoBox(c, 0.1, 8.5, 0.75, 1.35, 7, 0, P.dt, P.dl, P.dr);
-  isoBox(c, 0.2, 8.75, 0.45, 0.5, 8, 7, "#3a3f47", "#2a2f37", "#23272e");
-  { const [x, y] = isoP(0.65, 9.0, 12); px(c, x - 1, y, 2, 1, "#e5484d"); }
-  { const [x, y] = isoP(0.5, 9.5, 7); px(c, x, y - 2, 2, 2, "#ffffff"); }
-  // pianta nell'angolo
-  isoBox(c, 8.6, 0.5, 0.9, 0.9, 6, 0, P.pot, P.pot, P.dl);
-  const [lx, ly] = isoP(9.05, 0.95, 6);
-  [[-4, -4], [-2, -7], [0, -9], [2, -6], [3, -3], [-1, -3], [1, -12], [-3, -10]].forEach(([dx, dy], i) => px(c, lx + dx, ly + dy, 2, 3, i % 2 ? P.leaf : P.leaf2));
-}
-function screenFace(gx, gy, w, d, z, h) {
-  const A = isoP(gx, gy + d, z), B = isoP(gx + w, gy + d, z), D = isoP(gx, gy + d, z + h);
-  return (u, v) => [A[0] + u * (B[0] - A[0]), A[1] + u * (B[1] - A[1]) - v * (A[1] - D[1])];
-}
-function drawDesk(c, P, m, f) {
-  const [sx, sy] = m.slot, st = m.state;
-  // scrivania e monitor
-  isoBox(c, sx, sy, 2.2, 0.9, 7, 0, P.dt, P.dl, P.dr);
-  isoBox(c, sx + 0.5, sy + 0.05, 1.3, 0.14, 12, 7, P.mon, P.mon, P.mon);
-  const sf = screenFace(sx + 0.58, sy + 0.05, 1.14, 0.14, 8, 10);
-  const scr = { idle: "#151a21", queued: "#151a21", blocked: "#3a1712", think: "#2c4a66", write: "#1d2a37", edit: "#1d2a37", command: "#0b1016",
-    read: "#e9e5d9", plan: "#e9e5d9", web: "#3b6ea6", message: "#2c4a66" }[st];
-  poly(c, [sf(0, 0), sf(1, 0), sf(1, 1), sf(0, 1)], scr);
-  const dot = (u, v, col, w = 1) => { const [x, y] = sf(u, v); px(c, x, y, w, 1, col); };
-  if (st === "write" || st === "edit") for (let r = 0; r < 4; r++) { const len = ((f + r * 3) % 5) + 2; for (let i = 0; i < len; i++) dot(0.12 + i * 0.1, 0.8 - r * 0.2, r % 2 ? "#8fd19a" : "#e6edf3"); }
-  if (st === "command") { dot(0.12, 0.35, "#7fd08f"); dot(0.2, 0.42, "#7fd08f"); dot(0.12, 0.49, "#7fd08f"); if (f % 2) dot(0.32, 0.3, "#7fd08f", 2); }
-  if (st === "read" || st === "plan") for (let r = 0; r < 4; r++) for (let i = 0; i < 6 - (r % 2) * 2; i++) dot(0.15 + i * 0.12, 0.8 - r * 0.2, "#7b8794");
-  if (st === "web") { const o = (f % 6) * 0.05; dot(0.35 + o, 0.65, "#ffffff", 3); dot(0.33 + o, 0.55, "#ffffff"); dot(0.55 + o, 0.55, "#ffffff"); dot(0.35 + o, 0.45, "#ffffff", 3); dot(0.6 + o, 0.35, "#ffffff"); }
-  if (st === "think" || st === "message") if (f % 4 < 2) dot(0.45, 0.5, "#9fc4e6", 2);
-  // sgabello e personaggio (di spalle, davanti al monitor)
-  const cx = sx + 1.15, cy = sy + 1.7;
-  isoBox(c, cx - 0.25, cy - 0.25, 0.5, 0.5, 4, 0, P.stool, P.stool, P.stool);
-  const [bx, by] = isoP(cx, cy, 4);
-  const x0 = bx - 4, y0 = by - 12;
-  const pal = { h: P.hair, s: P.skin, b: m.rgb, d: m.rgb };
-  let hd = 0;
-  if (st === "idle") hd = 1;
-  if (st === "think") hd = f % 8 < 4 ? 0 : -1;
-  m.head = [x0 + 5, y0 - 2];
-  if (OFF.walkers[m.id]) return;   // è in giro per l'ufficio: resta lo sgabello vuoto
-  drawSprite(c, SPR_BACK, x0, y0, pal, hd);
-  px(c, x0 + 1, y0 + 11, 2, 1, P.shadow); px(c, x0 + 6, y0 + 11, 2, 1, P.shadow);
-  if (["write", "edit", "command", "message"].includes(st)) {   // gomiti che si alternano: digita
-    const a = f % 2; px(c, x0 - 1, y0 + 8 + a, 1, 2, m.rgb); px(c, x0 + 9, y0 + 9 - a, 1, 2, m.rgb);
+  const px = (c, x, y, w, hh, col) => { c.fillStyle = col; c.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(hh)); };
+  const bits = (c, rows, x, y, pal) => rows.forEach((r, j) => { for (let i = 0; i < r.length; i++) { const col = typeof pal === "string" ? (r[i] === "#" ? pal : null) : pal[r[i]]; if (col) px(c, x + i, y + j, 1, 1, col); } });
+  const word = (c, t, x, y, col) => [...t.toUpperCase()].forEach((ch, n) => { const g = FONT[ch]; if (g) for (let i = 0; i < 15; i++) if (g[i] === "1") px(c, x + n * 4 + i % 3, y + Math.floor(i / 3), 1, 1, col); });
+  const looks = m => ({ h: HAIR[m.i % 6], s: isDark() ? "#d9a982" : "#f1c7a5", b: rgbOf(m), e: "#2b2f36", p: "#3b4250", k: "#20242b" });
+  function icon(kind) {
+    const cv = h("canvas", { class: "pxi", width: 7, height: 7, "aria-hidden": "true" });
+    bits(cv.getContext("2d"), ICON[kind] || ICON.command, 0, 0, getComputedStyle(document.documentElement).getPropertyValue(kind === "blocked" ? "--bad" : "--fg").trim() || "#888");
+    return cv;
   }
-  if (st === "read") { px(c, x0 + 8, y0 + 5, 4, 5, "#ffffff"); px(c, x0 + 9, y0 + 6, 2, 1, "#9aa5b1"); px(c, x0 + 9, y0 + 8, 2, 1, "#9aa5b1"); }
-  // sopra la testa
-  const hx = x0 + 4, hy = y0 - 2;
-  if (st === "idle") { const k = f % 12; glyph(c, "z", hx + 3 + (k >> 2), hy - 4 - (k >> 1), dark() ? "#c9d1d9" : "#6b7785"); }
-  if (st === "think") { px(c, hx - 1, hy - 9, 12, 7, "#ffffff"); px(c, hx, hy - 10, 10, 9, "#ffffff"); px(c, hx - 2, hy - 1, 2, 2, "#ffffff");
-    for (let i = 0; i < 3; i++) px(c, hx + 1 + i * 3, hy - 6, 2, 2, (f >> 1) % 3 === i ? "#1f5f8b" : "#b7c3cf"); }
-  if (st === "queued") { px(c, hx, hy - 9, 7, 1, "#8a5e00"); px(c, hx, hy - 1, 7, 1, "#8a5e00"); px(c, hx + 1, hy - 8, 5, 2, "#e2b04a"); px(c, hx + 2, hy - 6, 3, 2, "#e2b04a"); px(c, hx + 3, hy - 4, 1, 1, "#e2b04a"); px(c, hx + 2, hy - 3, 3, 2, f % 4 < 2 ? "#e2b04a" : "#f3d27a"); }
-  if (st === "blocked" && f % 4 < 3) glyph(c, "!", hx + 2, hy - 8, "#e5484d");
-  m.head = [hx + 1, hy];
-  const mail = OFF.mail[m.id];   // busta che arriva da te
-  if (mail && f < mail) { const k = Math.min(6, 6 - (mail - f - 10)); const [ex, ey] = [hx + 10, hy - 14 + Math.max(0, k) * 2];
-    px(c, ex, ey, 7, 5, "#ffffff"); px(c, ex, ey, 7, 1, "#c9d2db"); px(c, ex + 1, ey + 1, 1, 1, "#c9d2db"); px(c, ex + 5, ey + 1, 1, 1, "#c9d2db"); px(c, ex + 2, ey + 2, 3, 1, "#c9d2db"); }
-}
-const dark = () => document.documentElement.classList.contains("dark");
-function drawOffice() {
-  const cv = OFF.canvas; if (!cv) return;
-  const c = cv.getContext("2d"), dk = dark(), P = PAL[dk ? "dark" : "light"], f = OFF.frame;
-  c.clearRect(0, 0, OFF.W, OFF.H);
-  drawRoom(c, P, dk);
-  const items = OFF.members.map(m => ({ d: m.slot[0] + m.slot[1] + 1.5, fn: () => drawDesk(c, P, m, f) }));
-  Object.values(OFF.walkers).forEach(w => items.push({ d: w.x + w.y, fn: () => drawWalker(c, P, w, f) }));
-  items.sort((a, b) => a.d - b.d).forEach(it => it.fn());
-  Object.values(OFF.walkers).forEach(w => drawTalk(c, w, f));
-  // aeroplanino di carta verso il collega (team normali: nei collaborativi si alzano e vanno di persona)
-  OFF.members.forEach(m => {
-    if (m.state !== "message" || OFF.collab) return;
-    const to = OFF.members.find(x => x.role === m.to); if (!to || !to.head || !m.head) return;
-    const p = (f % 14) / 14, [x1, y1] = m.head, [x2, y2] = to.head;
-    const x = x1 + (x2 - x1) * p, y = y1 + (y2 - y1) * p - Math.sin(p * Math.PI) * 14;
-    px(c, x, y, 4, 1, "#ffffff"); px(c, x + 1, y - 1, 2, 1, "#ffffff"); px(c, x + 1, y + 1, 2, 1, "#c9d2db");
-  });
-}
+  function face(m) {
+    const cv = h("canvas", { class: "pxface", width: 11, height: 11, "aria-hidden": "true" }), pal = looks(m);
+    if (m.kind === "idle") pal.e = pal.s;   // occhi chiusi
+    bits(cv.getContext("2d"), FRONT.slice(0, 9), 1, 2, pal); return cv;
+  }
 
-/* ----- vita d'ufficio (solo team collaborativi): camminate tra le scrivanie, chiacchiere, riunione, caffè ----- */
-const CORR = [1.0, 3.85, 7.05, 9.85], LANES = [0.95, 4.9, 9.3];
-const SPOTS = { coffee: [1.2, 9.2], window: [5.3, 0.95], board: [[0.85, 4.3], [0.85, 5.3], [0.85, 6.3], [1.1, 4.8], [1.1, 5.8], [1.1, 6.8]] };
-const chairOf = m => [m.slot[0] + 1.15, m.slot[1] + 1.7];
-const corrBelow = y => CORR.find(c => c >= y - 0.01) ?? CORR[CORR.length - 1];
-function walkRoute(a, b) {   // per i corridoi: giù al corridoio, lungo il corridoio centrale, su fino alla meta
-  const ca = corrBelow(a[1]), cb = corrBelow(b[1]);
-  const pts = [[a[0], ca]];
-  if (ca !== cb) {   // corridoio verticale più vicino (quello a destra passa dalla pianta se si va in fondo)
-    const mid = (a[0] + b[0]) / 2, ok = LANES.filter(l => l < 9 || Math.min(ca, cb) > 1.5);
-    const lane = ok.reduce((p, l) => Math.abs(l - mid) < Math.abs(p - mid) ? l : p, ok[0]);
-    pts.push([lane, ca], [lane, cb]);
-  }
-  pts.push([b[0], cb], b);
-  return pts;
-}
-function startWalk(m, dest, kind, extra = {}) {
-  const from = OFF.walkers[m.id] ? [OFF.walkers[m.id].x, OFF.walkers[m.id].y] : chairOf(m);
-  OFF.walkers[m.id] = Object.assign({ id: m.id, x: from[0], y: from[1], path: walkRoute(from, dest), kind, wait: 0, home: false, rgb: m.rgb, dir: 1 }, extra);
-}
-function goHome(w) { const m = OFF.members.find(x => x.id === w.id); if (!m) { delete OFF.walkers[w.id]; return; } w.path = walkRoute([w.x, w.y], chairOf(m)); w.home = true; w.talk = null; w.kind = "home"; }
-function officeLife() {
-  const f = OFF.frame, step = 0.22;
-  for (const w of Object.values(OFF.walkers)) {
-    if (w.path.length) {   // cammina verso il prossimo punto
-      const [tx, ty] = w.path[0], dx = tx - w.x, dy = ty - w.y, d = Math.hypot(dx, dy);
-      if (d <= step) { w.x = tx; w.y = ty; w.path.shift(); }
-      else { w.x += dx / d * step; w.y += dy / d * step; }
-      const sdy = (dx + dy) * 4;  // movimento sullo schermo: verso il basso = di fronte
-      if (Math.abs(sdy) > 0.01) w.dir = sdy > 0 ? 1 : -1;
-      w.moving = true;
-      if (!w.path.length) { w.moving = false; if (w.home) { delete OFF.walkers[w.id]; continue; } w.wait = f; w.dir = -1; }   // arrivato: si gira verso la lavagna, la finestra o il collega
-      continue;
+  /* ----- stanze ----- */
+  function drawRoom(c, r, on, f) {
+    const x = ROOM_X[r % 2], b = FLOOR[r >> 1], t = b - 42, dk = isDark(), wood = dk ? "#7a5436" : "#b98552", wd = dk ? "#5f412a" : "#94663c", sky = dk ? "#1e3553" : "#a8daf2";
+    const F = (X, Y, w, hh, col) => px(c, x + X, b - Y, w, hh, col);
+    px(c, x, t, ROOM_W, 42, WALL[dk ? "dark" : "light"][r]); px(c, x, b - 3, ROOM_W, 3, wd); px(c, x, b - 4, ROOM_W, 1, wood);
+    if (r === 0) {   // studio: lavagna, finestra, scrivania con la lampada
+      F(5, 30, 26, 16, wd); F(6, 29, 24, 14, "#2f5a4a"); for (let i = 0; i < 4; i++) F(8, 27 - i * 3, on ? 4 + (f + i * 5) % 16 : 8 + i * 3 % 9, 1, "#dfeee6");
+      F(56, 31, 18, 15, "#8a8f96"); F(57, 30, 16, 13, sky); F(64, 30, 1, 13, "#8a8f96"); F(52, 13, 24, 2, wood); F(54, 11, 2, 8, wd); F(72, 11, 2, 8, wd); F(66, 19, 5, 6, "#e2b04a");
+    } else if (r === 1) {   // posta: casellario e radio
+      F(5, 31, 27, 19, wd); for (let i = 0; i < 4; i++) for (let j = 0; j < 3; j++) { F(6 + i * 6.5, 30 - j * 6, 5, 5, wood); if ((i + j) % 2) F(7 + i * 6.5, 27 - j * 6, 3, 2, "#fff"); }
+      F(54, 17, 22, 13, "#3a3f47"); F(56, 15, 8, 5, on ? "#7fd08f" : "#2a4a35"); F(67, 15, 2, 2, on && f % 4 < 2 ? "#e5484d" : "#6b2d2d"); F(65, 30, 1, 13, "#8a8f96"); F(63, 31, 5, 1, "#8a8f96");
+      if (on) for (let i = 0; i <= (f >> 1) % 3; i++) { F(60 - i * 3, 32 + i, 1, 3 + i * 2, "#c98a1a"); F(70 + i * 3, 32 + i, 1, 3 + i * 2, "#c98a1a"); }
+    } else if (r === 2) {   // archivio: due librerie
+      [[4, 24], [56, 20]].forEach(([X, w]) => { F(X, 32, w, 28, wd); for (let j = 0; j < 3; j++) { F(X + 1, 31 - j * 9, w - 2, 8, dk ? "#33241a" : "#6d4a2c");
+        for (let i = 0; i < (w - 3) / 2; i++) { const hh = 5 + (i * 7 + j * 3) % 3; F(X + 2 + i * 2, 23 - j * 9 + hh, 1 + i % 2, hh, ["#a3361f", "#1f5f8b", "#e2b04a", "#2f7a3d", "#d9d3c4"][(i * 3 + j) % 5]); } } });
+    } else if (r === 3) {   // officina: attrezzi, banco, schermo con il codice
+      F(5, 32, 24, 12, wd); [[8, 2, 8], [13, 4, 3], [19, 2, 9], [24, 3, 5]].forEach(([X, w, l]) => F(X, 31, w, l, "#c9d2db")); F(3, 15, 28, 3, wood); F(5, 12, 3, 9, wd); F(26, 12, 3, 9, wd);
+      F(50, 32, 27, 19, "#2a2f37"); F(51, 31, 25, 17, "#101820"); for (let i = 0; i < 6; i++) F(53 + i % 3 * 2, 29 - i * 2.6, on ? 4 + (f + i * 4) % 13 : 5, 1, i % 2 ? "#8fd19a" : "#e6edf3"); F(62, 13, 3, 10, "#2a2f37");
+      if (on && f % 3) { F(28 + f % 4, 18 + f % 5, 1, 1, "#ffd35c"); F(31 - f % 3, 20 + f % 3, 1, 1, "#ff9d3c"); }
+    } else if (r === 4) {   // laboratorio: server e tavolo delle prove
+      [4, 17].forEach((X, k) => { F(X, 33, 12, 30, "#2a2f37"); for (let j = 0; j < 6; j++) { F(X + 1, 31 - j * 4.5, 10, 3, "#3a424d"); F(X + 2, 30 - j * 4.5, 1, 1, !on || (f + j + k) % 3 ? "#7fd08f" : "#e2b04a"); F(X + 4, 30 - j * 4.5, 1, 1, on && (f + j) % 4 < 2 ? "#7db9e8" : "#2a4358"); } });
+      F(50, 14, 27, 2, "#c9d2db"); F(52, 12, 2, 9, "#8a8f96"); F(73, 12, 2, 9, "#8a8f96"); F(56, 24, 3, 4, "#eef4f8"); F(54, 20, 7, 6, "#7fd08f"); F(67, 21, 4, 7, "#cf9be0");
+      if (on) { F(56, 26 + f % 6, 1, 1, "#7fd08f"); F(58, 28 + (f + 3) % 6, 1, 1, "#7fd08f"); }
+    } else {   // salotto: quadro, divano, caffè, pianta
+      F(26, 17, 34, 13, dk ? "#6b3a3a" : "#c0574b"); F(23, 12, 4, 9, dk ? "#5a3030" : "#a3453b"); F(59, 12, 4, 9, dk ? "#5a3030" : "#a3453b"); F(28, 32, 22, 11, wd); F(29, 31, 20, 9, sky); F(33, 27, 10, 4, "#4f9a4a");
+      F(5, 14, 13, 11, wood); F(7, 24, 8, 10, "#2a2f37"); F(9, 20, 2, 1, "#e5484d"); F(68, 10, 7, 7, "#b8683b"); [[66, 16], [69, 20], [72, 17], [70, 14]].forEach(([X, Y], i) => F(X, Y, 3, 5, i % 2 ? "#4f9a4a" : "#3d7d3a"));
     }
-    w.moving = false;
-    if (w.kind === "visit" && f - w.wait > 26) goHome(w);          // ~3 s di chiacchiera, poi torna
-    if (w.kind === "wander" && f - w.wait > 30) goHome(w);         // caffè o finestra
-    if (w.kind === "meeting" && !OFF.meeting) goHome(w);
+    if (!on) px(c, x, t, ROOM_W, 42, dk ? "rgba(8,12,18,.62)" : "rgba(40,52,68,.42)");   // luce spenta
+    px(c, x + 1, t + 1, ROOMS[r].length * 4 + 3, 8, on ? "#fbfcfe" : "#2a3440"); word(c, ROOMS[r], x + 3, t + 3, on ? "#16212b" : "#c9d6e2");
   }
-  // riunione alla lavagna: chi è in pausa ci va quando la fase è brainstorming o piano
-  let seat = 0;
-  OFF.members.forEach(m => {
-    const w = OFF.walkers[m.id], idle = m.state === "idle";
-    if (OFF.meeting && idle && (!w || w.kind === "home")) startWalk(m, SPOTS.board[seat % SPOTS.board.length], "meeting");
-    if (OFF.meeting && idle) seat++;
-    if (w && w.kind === "meeting" && !idle && !w.home) goHome(w);
-  });
-  // ogni tanto chi è in pausa si alza per un caffè o va alla finestra
-  if (!OFF.meeting) OFF.members.forEach(m => {
-    if (m.state !== "idle" || OFF.walkers[m.id]) return;
-    if (!OFF.nextWander[m.id]) OFF.nextWander[m.id] = f + 120 + Math.floor(Math.random() * 300);
-    if (f >= OFF.nextWander[m.id]) { OFF.nextWander[m.id] = f + 250 + Math.floor(Math.random() * 400);
-      startWalk(m, Math.random() < 0.6 ? SPOTS.coffee : SPOTS.window, "wander"); }
-  });
-}
-function drawWalker(c, P, w, f) {
-  const [bx, by] = isoP(w.x, w.y, 0), x0 = Math.round(bx - 4), y0 = Math.round(by - 15);
-  const pal = { h: P.hair, s: P.skin, b: w.rgb, d: w.rgb, e: "#2b2f36", p: "#3b4250", k: "#20242b" };
-  px(c, x0 + 1, by - 1, 7, 2, P.shadow);
-  const bob = w.moving && f % 2 ? -1 : 0;
-  drawSprite(c, w.dir > 0 ? STAND_FRONT : STAND_BACK, x0, y0 + bob, pal);
-  const legs = w.moving ? LEGS[1 + (f % 2)] : LEGS[0];
-  legs.forEach((r, j) => { for (let i = 0; i < r.length; i++) { const col = pal[r[i]]; if (col) px(c, x0 + i, y0 + 12 + j, 1, 1, col); } });
-  w.head = [x0 + 4, y0 + bob - 2];
-  if (!w.moving && w.kind === "wander" && f % 10 < 7) {   // tazzina in mano
-    px(c, x0 + 9, y0 + 8, 3, 3, "#ffffff"); px(c, x0 + 12, y0 + 9, 1, 1, "#ffffff"); px(c, x0 + 10, y0 + 6 - (f % 3), 1, 1, "#c9d2db"); }
-}
-function bubbleAt(c, x, y, f, lines) {
-  px(c, x - 1, y - 9, 14, 7, "#ffffff"); px(c, x, y - 10, 12, 9, "#ffffff"); px(c, x + 2, y - 1, 2, 2, "#ffffff");
-  for (let i = 0; i < 3; i++) px(c, x + 2, y - 8 + i * 2, lines[i] || 0, 1, "#8a96a3");
-}
-function drawTalk(c, w, f) {   // nuvolette che si alternano: si parlano
-  if (w.moving || !w.head) return;
-  if (w.kind === "visit") {
-    const other = OFF.members.find(m => m.id === w.to);
-    const turn = Math.floor((f - w.wait) / 6) % 2;
-    if (turn === 0) bubbleAt(c, w.head[0] - 2, w.head[1] - 2, f, [8, 6, 9]);
-    else if (other && other.head) bubbleAt(c, other.head[0] - 4, other.head[1] - 6, f, [7, 9, 5]);
+
+  /* ----- personaggi ----- */
+  // chi ha appena mandato un messaggio passa dalla Posta anche se il controllo ogni 2,5 s non l'ha visto scrivere;
+  // con la fase di brainstorming o piano chi è in pausa va alla lavagna dello Studio
+  const roomOf = m => O.f < m.post ? 1 : O.meeting && m.kind === "idle" ? 0 : ACT[m.kind][1];
+  function spot(m) {
+    const r = roomOf(m), n = O.ms.filter(x => roomOf(x) === r).indexOf(m);
+    return [ROOM_X[r % 2] + [38, 20, 56, 70, 9, 47][n], FLOOR[r >> 1]];
   }
-  if (w.kind === "meeting") {
-    const ids = Object.values(OFF.walkers).filter(x => x.kind === "meeting" && !x.moving).map(x => x.id);
-    if (ids.length > 1 && ids[Math.floor(f / 8) % ids.length] === w.id) bubbleAt(c, w.head[0] - 2, w.head[1] - 2, f, [9, 6, 8]);
+  const toward = (v, t, s) => Math.abs(t - v) <= s ? t : v + Math.sign(t - v) * s;
+  function move(m) {
+    const [tx, ty] = spot(m);
+    if (still.matches || m.x == null) { m.x = tx; m.y = ty; m.moving = false; return; }
+    m.moving = m.x !== tx || m.y !== ty;
+    if (m.y !== ty) { if (m.x !== STAIR) m.x = toward(m.x, STAIR, 5); else m.y = toward(m.y, ty, 5); }   // prima alla scala, poi al piano
+    else m.x = toward(m.x, tx, 5);
   }
-}
-function officeEvents(t) {
-  // messaggi nuovi nella cronologia: chi scrive si alza e va dal collega; i tuoi diventano una busta
-  const keys = t.timeline.filter(it => it.kind === "msg").map(it => `${it.conv}-${it.created}-${it.from}-${(it.text || "").length}`);
-  if (!OFF.seen || OFF.team !== t.id) { OFF.seen = new Set(keys); OFF.team = t.id; OFF.walkers = {}; OFF.mail = {}; return; }
-  t.timeline.forEach((it, i) => {
-    if (it.kind !== "msg") return;
-    const k = `${it.conv}-${it.created}-${it.from}-${(it.text || "").length}`;
-    if (OFF.seen.has(k)) return;
-    OFF.seen.add(k);
-    const to = OFF.members.find(m => m.id === it.conv);
-    if (!to) return;
-    if (it.from === "tu") { OFF.mail[to.id] = OFF.frame + 24; return; }
-    const from = OFF.members.find(m => m.role === it.from);
-    if (!from || OFF.walkers[from.id]) return;
-    startWalk(from, [to.slot[0] + 0.4, to.slot[1] + 1.75], "visit", { to: to.id });
-  });
-}
-function officeLoop(ts) {
-  if (!OFF.canvas || !document.body.contains(OFF.canvas) || S.teamView !== "office" || !S.team) { OFF.raf = 0; return; }
-  OFF.raf = requestAnimationFrame(officeLoop);
-  if (document.visibilityState !== "visible" || ts - OFF.last < (Object.keys(OFF.walkers).length ? 90 : 125)) return;   // 8–11 fotogrammi al secondo, come la pixel art
-  OFF.last = ts; OFF.frame++; if (OFF.collab) officeLife(); drawOffice();
-}
-function placeTags() {
-  const cv = OFF.canvas, room = cv && cv.parentElement; if (!room) return;
-  const k = cv.clientWidth / OFF.W;
-  OFF.members.forEach(m => {
-    let t = room.querySelector(`.tag[data-id="${m.id}"]`);
-    if (!t) { t = el("div", "tag " + m.cls); t.dataset.id = m.id; room.append(t); }
-    t.textContent = m.role;
-    const [sx, sy] = m.slot, [bx, by] = isoP(sx + 1.15, sy + 1.7, 4);
-    t.style.left = (bx * k) + "px"; t.style.top = ((by - 24) * k) + "px";
-  });
-  room.querySelectorAll(".tag").forEach(t => { if (!OFF.members.some(m => m.id === t.dataset.id)) t.remove(); });
-}
-function renderOffice(t, color, lastWork) {
-  const box = $("#msgs");
-  let room = box.querySelector(".room");
-  const chips = chipsEl(t, color, lastWork);
-  if (!room || room.dataset.team !== t.id) {
-    box.innerHTML = ""; box.append(chips, el("div", "office-head"));
-    room = el("div", "room"); room.dataset.team = t.id; OFF.seen = null;   // nuova vista: niente animazioni per i messaggi vecchi
-    const cv = document.createElement("canvas"); cv.width = OFF.W; cv.height = OFF.H; room.append(cv);
-    cv.onclick = e => {
-      const r = cv.getBoundingClientRect(), x = (e.clientX - r.left) * OFF.W / r.width, y = (e.clientY - r.top) * OFF.H / r.height;
-      let best = null, bd = 18;
-      OFF.members.forEach(m => { if (!m.head) return; const d = Math.hypot(m.head[0] - x, m.head[1] + 8 - y); if (d < bd) { bd = d; best = m; } });
-      if (best) { const mm = S.team.members.find(z => z.id === best.id); if (mm) openConvDlg(mm, best.state === "blocked" ? (lastWork[mm.role] || {}).denied : null); }
-    };
-    box.append(room, el("div", "staff"));
-    OFF.canvas = cv;
-    new ResizeObserver(placeTags).observe(cv);
-  } else box.querySelector(".members").replaceWith(chips);
-  const pal = dark() ? ROLE_RGB.dark : ROLE_RGB.light;
-  OFF.members = t.members.slice(0, SLOTS.length).map((m, i) => {
-    const [state, label] = deskState(m, lastWork[m.role]);
-    const old = OFF.members.find(x => x.id === m.id);
-    return { id: m.id, role: m.role, slot: SLOTS[i], cls: color[m.role], rgb: pal[i % 6], state, label,
-      to: m.activity && m.activity.to, since: m.activity && m.activity.since, head: old && old.head };
-  });
-  const working = t.members.filter(m => m.running).length;
-  OFF.collab = !!t.collab;
-  OFF.meeting = !!(t.collab && t.phase && /brainstorm|riunion|piano/i.test(t.phase.text));
-  if (OFF.collab) officeEvents(t); else { OFF.walkers = {}; OFF.seen = null; }
-  box.querySelector(".office-head").textContent = (t.collab && t.phase ? t.phase.text + " · " : "")
-    + (working ? `${working} al lavoro · tocca un personaggio per i dettagli` : "Tutti in pausa · scrivi al team per farli lavorare");
-  const staff = box.querySelector(".staff"); staff.innerHTML = "";
-  OFF.members.forEach(m => {
-    const since = m.since ? Math.max(0, Math.round(Date.now() / 1000 - m.since)) : null;
-    const b = el("button", `${m.cls} ${m.state}`); b.type = "button";
-    b.innerHTML = `<span class="pd"></span><b>${esc(m.role)}</b><span class="st">${esc(m.label)}</span><span class="tm">${since == null ? "" : since >= 60 ? Math.floor(since / 60) + " min" : since + " s"}</span>`;
-    b.onclick = () => { const mm = S.team.members.find(z => z.id === m.id); if (mm) openConvDlg(mm, m.state === "blocked" ? (lastWork[mm.role] || {}).denied : null); };
-    staff.append(b);
-  });
-  placeTags(); drawOffice();
-  if (!OFF.raf) OFF.raf = requestAnimationFrame(officeLoop);
-}
+  function drawPerson(c, m, f) {
+    const x = Math.round(m.x) - 4, y = Math.round(m.y) - 18, rgb = rgbOf(m), pal = looks(m), idle = !m.moving && m.kind === "idle", climb = m.moving && m.x === STAIR;
+    const back = climb || (!m.moving && !["idle", "queued", "message", "blocked"].includes(m.kind) && f >= m.post);
+    bits(c, back ? BACK : FRONT, x, y + (m.moving && f % 2 ? -1 : 0), pal);
+    bits(c, LEGS[m.moving ? 1 + f % 2 : 0], x, y + 12, pal);
+    if (back && !climb) { const a = f % 2; px(c, x - 1, y + 7 + a, 1, 2, rgb); px(c, x + 9, y + 8 - a, 1, 2, rgb); }   // gomiti: lavora
+    if (idle && !O.meeting) bits(c, Z, x + 9 + (f % 12 >> 2), y - 1 - (f % 12 >> 2), isDark() ? "#e4ebf1" : "#2a3440");
+    if (m.kind === "blocked" && f % 4 < 3) { px(c, x + 9, y - 3, 5, 9, "#fff"); bits(c, BANG, x + 11, y - 1, "#c22a30"); }
+    if (f < m.mail) { const k = Math.min(0, 12 - (m.mail - f)); px(c, x + 10, y - 1 + k, 7, 5, "#fff"); px(c, x + 10, y - 1 + k, 7, 1, "#9aa5b1"); px(c, x + 12, y + 1 + k, 3, 1, "#9aa5b1"); }   // busta che arriva da te
+    if (m.id === O.sel && O.ms.length > 1) { const q = (f >> 2) % 2; [7, 5, 3, 1].forEach((w, i) => px(c, x + 1 + i, y - 5 - q + i, w, 1, rgb)); }
+  }
+  function placeTags() {
+    const rooms = {}; O.ms.forEach(m => { if (!m.moving) (rooms[roomOf(m)] = rooms[roomOf(m)] || []).push(m); });
+    O.ms.forEach(m => {
+      if (!m.tag) return;
+      const mates = (rooms[roomOf(m)] || []).slice().sort((a, b) => a.x - b.x), lvl = m.moving ? 0 : mates.indexOf(m) % 3;   // nomi vicini su altezze diverse
+      const l = Math.min(90, Math.max(10, (m.x + .5) / W * 100)).toFixed(1) + "%", t = ((m.y - 24 - lvl * 8) / H * 100).toFixed(1) + "%";
+      if (m.tag.style.left !== l) m.tag.style.left = l;
+      if (m.tag.style.top !== t) m.tag.style.top = t;
+    });
+  }
+  function draw() {
+    const c = O.cv && O.cv.getContext("2d"); if (!c) return;
+    const f = still.matches ? O.f = O.f + 1 : O.f, g = still.matches ? 4 : f, dk = isDark();
+    O.ms.forEach(move);
+    px(c, 0, 0, W, H, dk ? "#1b2430" : "#5b4a3c");
+    const on = new Set(O.ms.filter(m => !m.moving).map(roomOf));
+    for (let r = 0; r < 6; r++) drawRoom(c, r, on.has(r), g);
+    px(c, 82, 4, 12, 138, dk ? "#26313e" : "#7d6857"); for (let y = 8; y < 142; y += 4) px(c, 84, y, 8, 1, "#c9a878"); px(c, 84, 4, 1, 138, "#c9a878"); px(c, 91, 4, 1, 138, "#c9a878");
+    O.ms.forEach(m => drawPerson(c, m, g));
+    placeTags();
+  }
+  function loop(ts) {
+    if (!O.cv || !document.body.contains(O.cv) || S.teamView !== "office" || !S.team) { O.raf = 0; return; }
+    O.raf = requestAnimationFrame(loop);
+    if (still.matches || document.visibilityState !== "visible" || ts - O.last < 105) return;   // ~9 fotogrammi al secondo
+    O.last = ts; O.f++; draw();
+  }
+
+  /* ----- stato dei membri ----- */
+  function stateOf(m, last) {
+    if (m.running) { const a = m.activity || {}; return [ACT[a.kind] ? a.kind : "think", a.kind === "message" ? `«${a.to}»` : a.text || ""]; }
+    if (m.queued) return ["queued", m.queued > 1 ? `${m.queued} messaggi da leggere` : "un messaggio da leggere"];
+    if (last && last.denied && last.denied.length) return ["blocked", ""];
+    return ["idle", ""];
+  }
+  const oneLine = s => String(s || "").replace(/```[\s\S]*?(```|$)/g, " ").replace(/\[([^\]\n]+)\]\([^)\s]+\)/g, "$1").replace(/^\s*(#+|>|[-*])\s+/gm, "").replace(/[*`]+/g, "").replace(/\s+/g, " ").trim().replace(/^(.{200}\S*).+$/, "$1…");
+  const phraseOf = m => m.kind === "queued" ? "Aspetta che si liberi un posto, poi legge." : m.run ? m.act.phrase : m.last && (m.last.error || oneLine(m.last.text));
+  function events(t) {   // messaggi nuovi nella cronologia: chi scrive passa dalla Posta, i tuoi arrivano in busta
+    const keys = t.timeline.filter(it => it.kind === "msg").map(it => [`${it.conv}-${it.created}-${it.from}-${(it.text || "").length}`, it]);
+    if (!O.seen) { O.seen = new Set(keys.map(k => k[0])); return; }
+    for (const [k, it] of keys) {
+      if (O.seen.has(k)) continue;
+      O.seen.add(k);
+      const m = O.ms.find(x => it.from === "tu" ? x.id === it.conv : x.role === it.from);
+      if (m) { if (it.from === "tu") m.mail = O.f + 45; else m.post = O.f + 90; }   // 90: anche il tempo di fare le scale
+    }
+  }
+  const settings = m => { const c = S.team.members.find(z => z.id === m.id); if (c) openConvDlg(c, m.kind === "blocked" ? m.last.denied : null); };
+  function select(id) { O.sel = id; cards(); if (still.matches) draw(); }
+
+  /* ----- schede sotto il palazzo ----- */
+  function card(m) {
+    const open = m.id === O.sel, l = m.last, phrase = phraseOf(m);
+    const info = [MODEL_LBL[m.model || ""], EFFORT[m.effort]].filter(Boolean).join(" · ");
+    const visits = ROOMS.map((_, r) => Object.entries(m.act.steps || {}).reduce((s, [k, n]) => s + (ACT[k] && ACT[k][1] === r ? n : 0), 0));
+    return h("div", { class: "mcard " + m.cls, "data-id": m.id },
+      h("button", { type: "button", class: "mhead", "aria-expanded": String(open), onclick: () => select(m.id) }, face(m), h("span", { class: "mbody" },
+        h("span", { class: "ml1" }, h("b", { class: "role" }, m.role), h("span", { class: "msub" }, info), h("span", { class: "tm", "data-since": m.run && m.act.since ? m.act.since : null }, m.run && m.act.since ? clock(Math.max(0, Math.round(Date.now() / 1000 - m.act.since))) : "")),
+        h("span", { class: "mact" }, icon(ACT[m.kind][2] || m.kind), h("span", {}, `${ACT[m.kind][0]} ${m.target}`)),
+        m.kind === "idle" && l && h("span", { class: "msub" }, [`Ultimo turno ${ago(l.created)}`, l.tools ? (l.tools === 1 ? "1 passo" : `${l.tools} passi`) : "", l.seconds != null ? `in ${clock(l.seconds)}` : ""].filter(Boolean).join(" · ")))),
+      m.kind === "blocked" && h("button", { type: "button", class: "mfix", onclick: () => settings(m) }, "Sistema il permesso"),
+      open && [
+        phrase && h("div", { class: "mphrase" }, `«${phrase}»`),
+        m.mission && h("div", { class: "mmission" }, h("b", {}, "Incarico "), h("span", { class: "msub" }, `da ${m.mission.from === "tu" ? "te" : m.mission.from} · `), m.mission.text),
+        visits.some(Boolean) && h("div", { class: "visits" }, ROOMS.map((r, i) => visits[i] > 0 && h("span", {}, icon(ROOM_ICON[i]), r, h("b", {}, String(visits[i])))), m.act.errors > 0 && h("span", { class: "merr" }, m.act.errors === 1 ? "1 fallito" : `${m.act.errors} falliti`)),
+        h("div", { class: "mlinks" }, h("button", { type: "button", onclick: () => go(m.id) }, "Apri la chat"), h("button", { type: "button", onclick: () => settings(m) }, "Impostazioni"))]);
+  }
+  function cards() {
+    const box = $("#msgs").querySelector(".staff"); if (!box) return;
+    const had = box.contains(document.activeElement) && document.activeElement.closest("[data-id]");   // il ridisegno non deve far perdere il fuoco
+    const at = had && [...had.querySelectorAll("button")].indexOf(document.activeElement);
+    box.replaceChildren(...O.ms.map(card));
+    if (had) { const c = [...box.children].find(x => x.dataset.id === had.dataset.id), b = c && c.querySelectorAll("button")[at]; if (b) b.focus({ preventScroll: true }); }
+  }
+  setInterval(() => { if (S.teamView === "office" && S.team) document.querySelectorAll("#msgs [data-since]").forEach(e => e.textContent = clock(Math.max(0, Math.round(Date.now() / 1000 - e.dataset.since)))); }, 1000);
+
+  return function (t, color, lastWork) {
+    const box = $("#msgs"), chips = chipsEl(t, color, lastWork);
+    let house = box.querySelector(".house");
+    if (!house || O.team !== t.id) {
+      if (O.team !== t.id) { O.sel = null; O.ms = []; }
+      O.team = t.id; O.seen = null; O.ms.forEach(m => m.tag = null);
+      O.cv = h("canvas", { width: W, height: H, role: "img", "aria-label": "Palazzo del team: ogni stanza è un'attività" });
+      O.cv.onclick = e => {
+        const r = O.cv.getBoundingClientRect(), x = (e.clientX - r.left) * W / r.width, y = (e.clientY - r.top) * H / r.height;
+        let best = null, bd = 16; O.ms.forEach(m => { const d = Math.hypot(m.x - x, m.y - 10 - y); if (d < bd) { bd = d; best = m; } });
+        if (best) select(best.id);
+      };
+      house = O.house = h("div", { class: "house" }, O.cv);
+      box.innerHTML = ""; box.append(chips, h("div", { class: "office-head" }), house, h("div", { class: "staff" }));
+    } else box.querySelector(".members").replaceWith(chips);
+    O.meeting = !!(t.collab && t.phase && /brainstorm|riunion|piano/i.test(t.phase.text));
+    O.ms = t.members.slice(0, 6).map((m, i) => {
+      const old = O.ms.find(x => x.id === m.id) || { x: null, y: null, post: 0, mail: 0, tag: null }, [kind, target] = stateOf(m, lastWork[m.role]);
+      return Object.assign(old, { id: m.id, i, role: m.role, cls: color[m.role], model: m.model, effort: m.effort, kind, target, run: m.running, act: m.activity || {}, last: lastWork[m.role], mission: m.mission });
+    });
+    events(t);
+    if (!O.ms.some(m => m.id === O.sel)) O.sel = (O.ms.find(m => m.kind === "blocked") || O.ms.find(m => m.run) || O.ms[0] || {}).id;
+    O.ms.forEach(m => { if (!m.tag || m.tag.parentNode !== house) { m.tag = h("div", { class: "tag" }); house.append(m.tag); } m.tag.className = "tag " + m.cls; m.tag.textContent = m.role; });
+    [...house.querySelectorAll(".tag")].forEach(x => { if (!O.ms.some(m => m.tag === x)) x.remove(); });
+    const n = O.ms.filter(m => m.run).length;
+    box.querySelector(".office-head").replaceChildren(...[
+      h("span", { class: "phase" }, (t.collab && t.phase ? t.phase.text + " · " : "") + (n ? `${n} al lavoro` : "Tutti in pausa")),
+      t.energy != null && h("span", { class: "energy", title: "Quanto resta della finestra di 5 ore dell'abbonamento" }, "Energia ", h("span", { class: "cells" + (t.energy <= 20 ? " low" : ""), "aria-hidden": "true" }, Array.from({ length: 10 }, (_, i) => h("i", { class: i < Math.round(t.energy / 10) ? "on" : null }))), h("b", {}, t.energy + "%")),
+      h("span", {}, "Scambi ", h("b", {}, `${t.hops}/${t.max_hops}`))].filter(Boolean));
+    cards(); draw();
+    if (!O.raf) O.raf = requestAnimationFrame(loop);
+  };
+})();
 
 async function teamSend() {
   const text = $("#input").value.trim(); if (!text && !S.files.length) return;
